@@ -59,6 +59,30 @@ def build_chat_messages(
     return messages
 
 
+def build_repair_messages(
+    base_prompt: list[dict[str, str]],
+    failed_response: str,
+    failed_sql: str,
+    sqlite_error: str,
+) -> list[dict[str, str]]:
+    """Construct a 1-turn execution-feedback self-repair prompt from a SQLite error."""
+    messages = [dict(m) for m in base_prompt]
+    messages.append({"role": "assistant", "content": failed_response})
+    messages.append(
+        {
+            "role": "user",
+            "content": (
+                f"Your previous SQL query failed in SQLite:\n"
+                f"SQL: `{failed_sql}`\n"
+                f"SQLite Error: `{sqlite_error}`\n\n"
+                "Carefully re-check the exact table names, column names, and join keys in the schema above. "
+                "Fix the query and respond strictly in <think>...</think> and <sql>...</sql>."
+            ),
+        }
+    )
+    return messages
+
+
 def format_assistant_target(sql: str, reasoning: str | None = None) -> str:
     """Format a gold assistant completion for SFT training."""
     think_text = (

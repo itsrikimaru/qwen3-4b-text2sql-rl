@@ -251,8 +251,12 @@ def check_sql_equivalence(
     }
 
 
-def extract_sqlite_schema(db_path: str | Path, include_sample_rows: int = 0) -> str:
-    """Extract clean CREATE TABLE DDL (and optional sample rows) from a SQLite file."""
+def extract_sqlite_schema(
+    db_path: str | Path,
+    include_sample_rows: int = 0,
+    include_foreign_keys: bool = True,
+) -> str:
+    """Extract clean CREATE TABLE DDL, explicit foreign-key map, and optional sample rows."""
     path = Path(db_path)
     uri = f"file:{path.resolve().as_posix()}?mode=ro"
     conn = sqlite3.connect(uri, uri=True)
@@ -265,8 +269,21 @@ def extract_sqlite_schema(db_path: str | Path, include_sample_rows: int = 0) -> 
         )
         tables = cursor.fetchall()
         blocks: list[str] = []
+        fk_lines: list[str] = []
+
         for table_name, create_sql in tables:
             block = create_sql.strip().rstrip(";") + ";"
+            if include_foreign_keys:
+                try:
+                    cursor.execute(f'PRAGMA foreign_key_list("{table_name}");')
+                    for fk in cursor.fetchall():
+                        # PRAGMA foreign_key_list columns: id, seq, table, from, to, ...
+                        ref_table, from_col, to_col = fk[2], fk[3], fk[4]
+                        if ref_table and from_col and to_col:
+                            fk_lines.append(f"-- {table_name}.{from_col} = {ref_table}.{to_col}")
+                except Exception:  # noqa: BLE001
+                    pass
+
             if include_sample_rows > 0:
                 try:
                     cursor.execute(f'SELECT * FROM "{table_name}" LIMIT {int(include_sample_rows)};')
@@ -277,6 +294,11 @@ def extract_sqlite_schema(db_path: str | Path, include_sample_rows: int = 0) -> 
                 except Exception:  # noqa: BLE001
                     pass
             blocks.append(block)
+
+        if include_foreign_keys and fk_lines:
+            dedup_fks = list(dict.fromkeys(fk_lines))
+            blocks.append("-- Foreign Keys:\n" + "\n".join(dedup_fks))
+
         return "\n\n".join(blocks)
     finally:
         conn.close()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 import re
 from typing import Any
 
@@ -24,8 +25,8 @@ def _completion_to_text(completion: Any) -> str:
 
 def format_reward_func(
     completions: list[Any],
-    strict_score: float = 0.2,
-    partial_score: float = 0.05,
+    strict_score: float = 0.1,
+    partial_score: float = 0.02,
     **kwargs: Any,
 ) -> list[float]:
     """Reward adherence to the <think>...</think><sql>...</sql> structured format."""
@@ -45,17 +46,18 @@ def format_reward_func(
 def sql_syntax_reward_func(
     completions: list[Any],
     db_path: list[str],
-    executable_score: float = 0.3,
-    schema_hallucination_penalty: float = -0.25,
+    executable_score: float = 0.1,
+    schema_hallucination_penalty: float = -0.15,
     forbidden_penalty: float = -0.1,
     timeout_sec: float = 5.0,
     **kwargs: Any,
 ) -> list[float]:
-    """Reward executable SQL and explicitly penalize cross-DB schema hallucinations.
+    """Lightweight execution guardrail calibrated to avoid Proxy-Reward Gaming.
 
-    Error-driven design: Stage-1 SFT eliminated syntax errors (22 -> 0) but shifted
-    failures toward `schema_hallucination` (2 -> 27). Applying a targeted negative
-    penalty whenever SQLite reports missing tables/columns teaches strict grounding.
+    GRPO v1 diagnosis: A large executable/hallucination swing (+0.3 vs -0.25) relative
+    to +1.0 EX encouraged overly conservative single-table SQL (Exec Rate 86.5% -> 88.0%,
+    EX 68.0% -> 66.5%). In GRPO v2 we compress this guardrail to [+0.10, -0.15] while
+    raising exact EX reward to +2.0.
     """
     rewards: list[float] = []
     for completion, path in zip(completions, db_path):
@@ -80,11 +82,20 @@ def sql_execution_reward_func(
     completions: list[Any],
     db_path: list[str],
     gold_sql: list[str],
-    match_score: float = 1.0,
+    match_score: float = 2.0,
+    partial_shape_score: float = 0.15,
     timeout_sec: float = 5.0,
     **kwargs: Any,
 ) -> list[float]:
-    """Primary RLVR reward: +1.0 iff SQLite execution output matches gold SQL (EX)."""
+    """Dominant RLVR reward: +2.0 for exact Execution Accuracy (EX) + dense shape bonus.
+
+    If a query executes without error and returns the exact same column width & non-empty
+    status as the gold result (but misses exact values), it receives a small dense shaping
+    bonus (+0.15) to reduce zero-gradient batches on hard multi-table queries without
+    overpowering exact EX (+2.0).
+    """
+    from src.sql_executor import execute_gold_cached
+
     rewards: list[float] = []
     for completion, path, gold in zip(completions, db_path, gold_sql):
         text = _completion_to_text(completion)
@@ -93,7 +104,24 @@ def sql_execution_reward_func(
             rewards.append(0.0)
             continue
         verdict = check_sql_equivalence(path, pred_sql, gold, timeout_sec=timeout_sec)
-        rewards.append(match_score if verdict["execution_match"] else 0.0)
+        if verdict["execution_match"]:
+            rewards.append(match_score)
+        elif verdict["pred_executable"] and verdict["gold_valid"]:
+            # Dense shaping: check if column count & non-empty cardinality align
+            pred_res = execute_sql_readonly(path, pred_sql, timeout_sec=timeout_sec)
+            gold_ok, gold_rows = execute_gold_cached(str(Path(path).resolve()), gold.strip(), timeout_sec)
+            if (
+                gold_ok
+                and pred_res.success
+                and len(pred_res.rows) > 0
+                and len(gold_rows) > 0
+                and len(pred_res.rows[0]) == len(gold_rows[0])
+            ):
+                rewards.append(partial_shape_score)
+            else:
+                rewards.append(0.0)
+        else:
+            rewards.append(0.0)
     return rewards
 
 

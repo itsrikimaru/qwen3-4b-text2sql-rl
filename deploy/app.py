@@ -26,6 +26,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from src.inference_scaling import apply_execution_self_repair, select_best_candidate_by_execution
 from src.prompts import build_chat_messages, extract_sql, extract_thinking
 from src.sql_executor import execute_sql_readonly, extract_sqlite_schema
 
@@ -136,6 +137,10 @@ def build_demo(default_db: Path | None, api_base: str, model_name: str, api_key:
                     placeholder="e.g., What is the total completed order amount for customers in Shanghai?",
                     lines=2,
                 )
+                repair_chk = gr.Checkbox(
+                    label="Enable 1-Turn SQLite Execution-Feedback Self-Repair",
+                    value=True,
+                )
                 run_btn = gr.Button("Generate & Execute SQL", variant="primary")
 
                 think_out = gr.Textbox(label="Model Reasoning (<think>)", lines=4)
@@ -148,7 +153,7 @@ def build_demo(default_db: Path | None, api_base: str, model_name: str, api_key:
                 return ""
             return extract_sqlite_schema(file_obj, include_sample_rows=2)
 
-        def on_run(file_obj, question, endpoint, mdl):
+        def on_run(file_obj, question, endpoint, mdl, enable_repair):
             if not file_obj:
                 return "", "", "Please upload or select a `.sqlite` database first.", pd.DataFrame()
             if not question or not question.strip():
@@ -158,12 +163,29 @@ def build_demo(default_db: Path | None, api_base: str, model_name: str, api_key:
             schema = extract_sqlite_schema(db_path, include_sample_rows=2)
             messages = build_chat_messages(question=question, schema=schema, db_id=db_path.stem)
 
-            try:
-                raw_resp, llm_ms = call_openai_compatible_api(
+            total_llm_ms = 0.0
+
+            def _gen(msgs):
+                nonlocal total_llm_ms
+                content, ms = call_openai_compatible_api(
                     api_base=endpoint,
                     model_name=mdl,
-                    messages=messages,
+                    messages=msgs,
                     api_key=api_key,
+                )
+                total_llm_ms += ms
+                return content
+
+            try:
+                raw_resp = _gen(messages)
+                selection = select_best_candidate_by_execution([raw_resp], db_path, timeout_sec=5.0)
+                selection = apply_execution_self_repair(
+                    base_prompt=messages,
+                    initial_selection=selection,
+                    db_path=db_path,
+                    generate_fn=_gen,
+                    max_repairs=1 if enable_repair else 0,
+                    timeout_sec=5.0,
                 )
             except Exception as exc:  # noqa: BLE001
                 return (
@@ -173,28 +195,30 @@ def build_demo(default_db: Path | None, api_base: str, model_name: str, api_key:
                     pd.DataFrame(),
                 )
 
-            think = extract_thinking(raw_resp) or "(No <think> block returned)"
-            sql = extract_sql(raw_resp)
+            final_resp = selection["best_response"]
+            think = extract_thinking(final_resp) or "(No <think> block returned)"
+            sql = selection["best_sql"]
             exec_res = execute_sql_readonly(db_path, sql, timeout_sec=5.0)
 
             if exec_res.success:
                 df = pd.DataFrame(exec_res.rows, columns=exec_res.columns)
+                repair_badge = " | **Auto-Repaired in 1 Turn**" if selection.get("repaired") else ""
                 status = (
-                    f"**Success** | Rows returned: `{len(exec_res.rows)}` | "
-                    f"LLM latency: `{llm_ms:.0f} ms` | SQLite exec: `{exec_res.elapsed_ms:.2f} ms`"
+                    f"**Success**{repair_badge} | Rows returned: `{len(exec_res.rows)}` | "
+                    f"LLM latency: `{total_llm_ms:.0f} ms` | SQLite exec: `{exec_res.elapsed_ms:.2f} ms`"
                 )
                 return think, sql, status, df
 
             status = (
                 f"**SQL Execution Failed** (`{exec_res.error_category}`): `{exec_res.error}` | "
-                f"LLM latency: `{llm_ms:.0f} ms`"
+                f"LLM latency: `{total_llm_ms:.0f} ms`"
             )
             return think, sql, status, pd.DataFrame()
 
         db_file.change(fn=on_db_change, inputs=[db_file], outputs=[schema_box])
         run_btn.click(
             fn=on_run,
-            inputs=[db_file, question_in, api_base_in, model_in],
+            inputs=[db_file, question_in, api_base_in, model_in, repair_chk],
             outputs=[think_out, sql_out, status_out, table_out],
         )
 

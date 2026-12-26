@@ -8,9 +8,13 @@ import sqlite3
 import tempfile
 import unittest
 
-from src.data_prep import prepare_records
+from src.data_prep import is_hard_sql, prepare_records
 from src.evaluate import evaluate_predictions, format_markdown_report
-from src.prompts import build_chat_messages, check_format, extract_sql, extract_thinking
+from src.inference_scaling import (
+    apply_execution_self_repair,
+    select_best_candidate_by_execution,
+)
+from src.prompts import build_chat_messages, build_repair_messages, check_format, extract_sql, extract_thinking
 from src.rewards import (
     compute_detailed_rewards,
     format_reward_func,
@@ -139,17 +143,57 @@ class TestCorePipeline(unittest.TestCase):
         r_ex = sql_execution_reward_func(completions, db_path=paths, gold_sql=golds)
         r_len = length_and_repetition_penalty_func(completions)
 
-        self.assertEqual(r_fmt, [0.2, 0.2, 0.0, 0.2])
-        self.assertEqual(r_syn, [0.3, 0.3, -0.1, -0.25])
-        self.assertEqual(r_ex, [1.0, 0.0, 0.0, 0.0])
+        self.assertEqual(r_fmt, [0.1, 0.1, 0.0, 0.1])
+        self.assertEqual(r_syn, [0.1, 0.1, -0.1, -0.15])
+        # wrong_resp returns 1 col non-empty (matching gold shape) -> +0.15 dense shaping bonus
+        self.assertEqual(r_ex, [2.0, 0.15, 0.0, 0.0])
         self.assertEqual(r_len, [0.0, 0.0, 0.0, 0.0])
 
         detail = compute_detailed_rewards(good_resp, str(self.db_path), gold)
-        self.assertEqual(detail["total"], 1.5)
+        self.assertEqual(detail["total"], 2.2)
 
         # Repetition / overthinking triggers negative penalty
         looping = "<think>" + ("check table students again " * 80) + "</think><sql>SELECT 1</sql>"
         self.assertLess(length_and_repetition_penalty_func([looping])[0], 0.0)
+
+    def test_hard_sql_curriculum_and_test_time_scaling(self) -> None:
+        self.assertFalse(is_hard_sql("SELECT name FROM students WHERE gpa > 3.5"))
+        self.assertTrue(is_hard_sql("SELECT major, COUNT(*) FROM students GROUP BY major"))
+        self.assertTrue(is_hard_sql("SELECT a.name FROM a JOIN b ON a.id = b.id"))
+        self.assertTrue(is_hard_sql("SELECT name FROM students WHERE gpa > (SELECT AVG(gpa) FROM students)"))
+
+        # Best-of-N Execution Voting picks consensus executable query over hallucinated & minority queries
+        candidates = [
+            "<think>bad</think><sql>SELECT bad_col FROM students</sql>",
+            "<think>empty</think><sql>SELECT name FROM students WHERE major = 'Biology'</sql>",
+            "<think>v1</think><sql>SELECT name FROM students WHERE major = 'CS'</sql>",
+            "<think>v2</think><sql>SELECT name FROM students WHERE major = 'CS' ORDER BY name DESC</sql>",
+            "<think>minority</think><sql>SELECT name FROM students WHERE major = 'Math'</sql>",
+        ]
+        sel = select_best_candidate_by_execution(candidates, self.db_path)
+        self.assertTrue(sel["executable"])
+        self.assertEqual(sel["vote_count"], 2)
+        self.assertIn("major = 'CS'", sel["best_sql"])
+
+        # 1-Turn Execution-Feedback Self-Repair recovers from schema hallucination
+        bad_sel = select_best_candidate_by_execution([candidates[0]], self.db_path)
+        self.assertFalse(bad_sel["executable"])
+        base_prompt = build_chat_messages("List CS students", "CREATE TABLE students (id INT, name TEXT, major TEXT);")
+
+        def mock_repair_llm(msgs: list[dict[str, str]]) -> str:
+            self.assertIn("no such column", msgs[-1]["content"].lower())
+            return "<think>Fixed column name to name.</think>\n<sql>SELECT name FROM students WHERE major = 'CS'</sql>"
+
+        repaired = apply_execution_self_repair(
+            base_prompt=base_prompt,
+            initial_selection=bad_sel,
+            db_path=self.db_path,
+            generate_fn=mock_repair_llm,
+            max_repairs=1,
+        )
+        self.assertTrue(repaired["executable"])
+        self.assertTrue(repaired["repaired"])
+        self.assertEqual(repaired["repair_attempts"], 1)
 
     def test_data_prep_and_evaluation(self) -> None:
         raw = [
@@ -195,7 +239,7 @@ class TestCorePipeline(unittest.TestCase):
     def test_notebooks_are_valid_json(self) -> None:
         nb_dir = PROJECT_ROOT / "notebooks"
         nb_files = sorted(nb_dir.glob("*.ipynb"))
-        self.assertEqual(len(nb_files), 3)
+        self.assertEqual(len(nb_files), 4)
         for nb_path in nb_files:
             data = json.loads(nb_path.read_text(encoding="utf-8"))
             self.assertEqual(data["nbformat"], 4)

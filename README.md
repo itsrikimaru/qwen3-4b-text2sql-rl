@@ -21,15 +21,17 @@ flowchart LR
 ├── configs/
 │   └── project_config.yaml      # Centralized hyperparameters (SFT, GRPO, Eval)
 ├── src/
-│   ├── prompts.py               # Standardized DDL prompt + <think>/<sql> parser
-│   ├── sql_executor.py          # Read-only SQLite sandbox (timeout + Spider EX comparator)
-│   ├── rewards.py               # 4 verifiable GRPO reward functions (TRL-compatible)
-│   ├── data_prep.py             # Spider DDL extraction + Rejection Sampling filter
+│   ├── prompts.py               # Standardized DDL prompt, <think>/<sql> parser & repair prompts
+│   ├── sql_executor.py          # Read-only SQLite sandbox (timeout + FK DDL + Spider EX comparator)
+│   ├── rewards.py               # GRPO v2 EX-dominant (+2.0) & dense-shaping verifiable rewards
+│   ├── inference_scaling.py     # Test-Time Scaling: Best-of-N execution voting & 1-turn self-repair
+│   ├── data_prep.py             # Spider DDL extraction + Rejection Sampling + Hard-Query Curriculum
 │   └── evaluate.py              # Spider Dev Execution Accuracy (EX) & Error Taxonomy report
 ├── notebooks/
-│   ├── 01_baseline_eval.ipynb   # Week 1: Download Spider DBs + Zero-shot Baseline Eval
-│   ├── 02_sft_qlora.ipynb       # Week 2: Stage-1 QLoRA SFT on Colab Pro L4
-│   └── 03_grpo_rlvr.ipynb       # Week 3: Stage-2 Execution-Feedback GRPO + GGUF export
+│   ├── 01_baseline_eval.ipynb                # Week 1: Download Spider DBs + Zero-shot Baseline Eval
+│   ├── 02_sft_qlora.ipynb                    # Week 2: Stage-1 QLoRA SFT on Colab Pro L4
+│   ├── 03_grpo_rlvr.ipynb                    # Week 3a: Stage-2 GRPO v1 (Proxy-Reward Gaming baseline)
+│   └── 04_grpo_v2_and_test_time_scaling.ipynb # Week 3b-4: GRPO v2 + Self-Repair + Best-of-8 Voting + GGUF
 ├── deploy/
 │   └── app.py                   # Gradio interactive SQLite query demo
 ├── tests/

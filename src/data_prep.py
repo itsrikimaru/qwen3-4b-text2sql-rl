@@ -12,10 +12,30 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import re
 from typing import Any
 
 from src.prompts import build_chat_messages, format_assistant_target
 from src.sql_executor import execute_sql_readonly, extract_sqlite_schema
+
+_HARD_SQL_RE = re.compile(
+    r"\b(JOIN|GROUP\s+BY|HAVING|INTERSECT|UNION|EXCEPT|EXISTS|NOT\s+IN|CASE\s+WHEN)\b",
+    re.IGNORECASE,
+)
+
+
+def is_hard_sql(sql: str) -> bool:
+    """Identify medium/hard/extra-hard SQL queries for GRPO Hard-Query Curriculum.
+
+    Focusing GRPO on multi-table joins, aggregations, nested subqueries, and set
+    operations prevents trivial 1-table queries from producing zero-variance groups.
+    """
+    if _HARD_SQL_RE.search(sql):
+        return True
+    # Nested subqueries (more than one SELECT)
+    if len(re.findall(r"\bSELECT\b", sql, flags=re.IGNORECASE)) >= 2:
+        return True
+    return False
 
 
 def find_sqlite_db(db_dir: Path, db_id: str) -> Path | None:
