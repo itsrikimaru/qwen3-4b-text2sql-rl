@@ -46,11 +46,17 @@ def sql_syntax_reward_func(
     completions: list[Any],
     db_path: list[str],
     executable_score: float = 0.3,
+    schema_hallucination_penalty: float = -0.25,
     forbidden_penalty: float = -0.1,
     timeout_sec: float = 5.0,
     **kwargs: Any,
 ) -> list[float]:
-    """Reward SQL queries that compile and execute cleanly in the SQLite sandbox."""
+    """Reward executable SQL and explicitly penalize cross-DB schema hallucinations.
+
+    Error-driven design: Stage-1 SFT eliminated syntax errors (22 -> 0) but shifted
+    failures toward `schema_hallucination` (2 -> 27). Applying a targeted negative
+    penalty whenever SQLite reports missing tables/columns teaches strict grounding.
+    """
     rewards: list[float] = []
     for completion, path in zip(completions, db_path):
         text = _completion_to_text(completion)
@@ -61,6 +67,8 @@ def sql_syntax_reward_func(
         res = execute_sql_readonly(path, sql, timeout_sec=timeout_sec)
         if res.success:
             rewards.append(executable_score)
+        elif res.error_category == "schema_hallucination":
+            rewards.append(schema_hallucination_penalty)
         elif res.error_category == "forbidden_or_empty":
             rewards.append(forbidden_penalty)
         else:

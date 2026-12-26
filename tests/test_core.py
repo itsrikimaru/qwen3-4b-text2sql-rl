@@ -122,25 +122,27 @@ class TestCorePipeline(unittest.TestCase):
             "<sql>\nSELECT COUNT(*) FROM students\n</sql>"
         )
         broken_resp = "DROP TABLE students;"
+        halluc_resp = "<think>\nGuess column.\n</think>\n<sql>\nSELECT nonexistent_col FROM students\n</sql>"
 
         # Conversational TRL format support
         completions = [
             [{"role": "assistant", "content": good_resp}],
             [{"role": "assistant", "content": wrong_resp}],
             [{"role": "assistant", "content": broken_resp}],
+            [{"role": "assistant", "content": halluc_resp}],
         ]
-        paths = [str(self.db_path)] * 3
-        golds = [gold] * 3
+        paths = [str(self.db_path)] * 4
+        golds = [gold] * 4
 
         r_fmt = format_reward_func(completions)
         r_syn = sql_syntax_reward_func(completions, db_path=paths)
         r_ex = sql_execution_reward_func(completions, db_path=paths, gold_sql=golds)
         r_len = length_and_repetition_penalty_func(completions)
 
-        self.assertEqual(r_fmt, [0.2, 0.2, 0.0])
-        self.assertEqual(r_syn, [0.3, 0.3, -0.1])
-        self.assertEqual(r_ex, [1.0, 0.0, 0.0])
-        self.assertEqual(r_len, [0.0, 0.0, 0.0])
+        self.assertEqual(r_fmt, [0.2, 0.2, 0.0, 0.2])
+        self.assertEqual(r_syn, [0.3, 0.3, -0.1, -0.25])
+        self.assertEqual(r_ex, [1.0, 0.0, 0.0, 0.0])
+        self.assertEqual(r_len, [0.0, 0.0, 0.0, 0.0])
 
         detail = compute_detailed_rewards(good_resp, str(self.db_path), gold)
         self.assertEqual(detail["total"], 1.5)
