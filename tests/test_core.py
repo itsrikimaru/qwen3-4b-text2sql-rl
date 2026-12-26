@@ -239,7 +239,7 @@ class TestCorePipeline(unittest.TestCase):
     def test_notebooks_are_valid_json(self) -> None:
         nb_dir = PROJECT_ROOT / "notebooks"
         nb_files = sorted(nb_dir.glob("*.ipynb"))
-        self.assertEqual(len(nb_files), 4)
+        self.assertEqual(len(nb_files), 5)
         for nb_path in nb_files:
             data = json.loads(nb_path.read_text(encoding="utf-8"))
             self.assertEqual(data["nbformat"], 4)

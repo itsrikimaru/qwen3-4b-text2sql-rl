@@ -28,10 +28,13 @@ flowchart LR
 │   ├── data_prep.py             # Spider DDL extraction + Rejection Sampling + Hard-Query Curriculum
 │   └── evaluate.py              # Spider Dev Execution Accuracy (EX) & Error Taxonomy report
 ├── notebooks/
-│   ├── 01_baseline_eval.ipynb                # Week 1: Download Spider DBs + Zero-shot Baseline Eval
-│   ├── 02_sft_qlora.ipynb                    # Week 2: Stage-1 QLoRA SFT on Colab Pro L4
-│   ├── 03_grpo_rlvr.ipynb                    # Week 3a: Stage-2 GRPO v1 (Proxy-Reward Gaming baseline)
-│   └── 04_grpo_v2_and_test_time_scaling.ipynb # Week 3b-4: GRPO v2 + Self-Repair + Best-of-8 Voting + GGUF
+│   ├── 01_baseline_eval.ipynb                 # Week 1: Download Spider DBs + Zero-shot Baseline Eval
+│   ├── 02_sft_qlora.ipynb                     # Week 2: Stage-1 QLoRA SFT on Colab Pro L4
+│   ├── 03_grpo_rlvr.ipynb                     # Week 3a: Stage-2 GRPO v1 (Proxy-Reward Gaming baseline)
+│   ├── 04_grpo_v2_and_test_time_scaling.ipynb # Week 3b: GRPO v2 + Self-Repair + Best-of-8 Voting
+│   └── 05_final_ablation_and_export.ipynb     # Week 4: FK Dev Ablation + Full Dev (1034) + GGUF & Profiler
+├── docs/
+│   └── INTERVIEW_AND_RESUME_GUIDE.md          # Tailored STAR resume bullets & LLM interview Q&A
 ├── deploy/
 │   └── app.py                   # Gradio interactive SQLite query demo
 ├── tests/

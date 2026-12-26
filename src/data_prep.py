@@ -181,6 +181,7 @@ def main() -> None:
     parser.add_argument("--max-schema-chars", type=int, default=4000, help="Maximum schema prompt length.")
     parser.add_argument("--max-train", type=int, default=0, help="Optional cap on train examples (0 = all).")
     parser.add_argument("--max-dev", type=int, default=0, help="Optional cap on dev examples (0 = all).")
+    parser.add_argument("--dev-only", action="store_true", help="Only rebuild spider_dev.jsonl (skip train split).")
     args = parser.parse_args()
 
     from datasets import load_dataset
@@ -190,40 +191,43 @@ def main() -> None:
 
     print(f"[1/3] Loading `{args.dataset}` from Hugging Face...")
     ds = load_dataset(args.dataset)
-    train_raw = list(ds["train"])
     dev_raw = list(ds["validation"])
-    if args.max_train > 0:
-        train_raw = train_raw[: args.max_train]
     if args.max_dev > 0:
         dev_raw = dev_raw[: args.max_dev]
 
-    print(f"[2/3] Preparing train split ({len(train_raw)} raw examples)...")
-    train_records, train_stats = prepare_records(
-        train_raw,
-        db_dir=db_dir,
-        sample_rows=args.sample_rows,
-        max_schema_chars=args.max_schema_chars,
-        verify_gold_execution=True,
-    )
-    print(f"Train stats: {train_stats}")
+    if not args.dev_only:
+        train_raw = list(ds["train"])
+        if args.max_train > 0:
+            train_raw = train_raw[: args.max_train]
 
-    # Export separate SFT and GRPO files
-    sft_rows = [
-        {"id": r["id"], "db_id": r["db_id"], "messages": r["messages"]}
-        for r in train_records
-    ]
-    grpo_rows = [
-        {
-            "id": r["id"],
-            "db_id": r["db_id"],
-            "db_path": r["db_path"],
-            "gold_sql": r["gold_sql"],
-            "prompt": r["prompt"],
-        }
-        for r in train_records
-    ]
-    write_jsonl(sft_rows, out_dir / "spider_sft_train.jsonl")
-    write_jsonl(grpo_rows, out_dir / "spider_grpo_train.jsonl")
+        print(f"[2/3] Preparing train split ({len(train_raw)} raw examples)...")
+        train_records, train_stats = prepare_records(
+            train_raw,
+            db_dir=db_dir,
+            sample_rows=args.sample_rows,
+            max_schema_chars=args.max_schema_chars,
+            verify_gold_execution=True,
+        )
+        print(f"Train stats: {train_stats}")
+
+        sft_rows = [
+            {"id": r["id"], "db_id": r["db_id"], "messages": r["messages"]}
+            for r in train_records
+        ]
+        grpo_rows = [
+            {
+                "id": r["id"],
+                "db_id": r["db_id"],
+                "db_path": r["db_path"],
+                "gold_sql": r["gold_sql"],
+                "prompt": r["prompt"],
+            }
+            for r in train_records
+        ]
+        write_jsonl(sft_rows, out_dir / "spider_sft_train.jsonl")
+        write_jsonl(grpo_rows, out_dir / "spider_grpo_train.jsonl")
+    else:
+        print("[2/3] Skipping train split (--dev-only).")
 
     print(f"[3/3] Preparing validation/dev split ({len(dev_raw)} raw examples)...")
     dev_records, dev_stats = prepare_records(
