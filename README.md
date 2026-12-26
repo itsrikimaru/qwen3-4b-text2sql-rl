@@ -43,26 +43,28 @@ flowchart LR
 
 - [x] **Week 1 (Baseline & Eval Infra)**: Upload repo to Google Drive (`MyDrive/qwen3-4b-text2sql-rl`), run `notebooks/01_baseline_eval.ipynb` on Colab L4 to build processed JSONL splits and record Zero-Shot Baseline EX + Error Taxonomy.
 - [x] **Week 2 (Stage-1 QLoRA SFT)**: Run `notebooks/02_sft_qlora.ipynb` on Colab L4 with Response-Only Loss Masking; record SFT EX gains (`63.50% -> 68.00%`) and diagnose cross-DB `schema_hallucination` shift (`2 -> 27`).
-- [ ] **Week 3 (Stage-2 GRPO / RLVR)**: Run `notebooks/03_grpo_rlvr.ipynb` using `src/rewards.py` (Format + Syntax/Schema-Hallucination Penalty + SQLite EX + Length/Repetition penalty); log reward curves & verify gains over SFT.
-- [ ] **Week 4 (Quantization, Demo & Resume)**: Export GGUF (`Q4_K_M` / `Q8_0`), benchmark VRAM/TTFT/tokens-per-sec vs. EX, launch `deploy/app.py`, and finalize experiment tables & Bad Case analysis below.
+- [x] **Week 3 (Stage-2 GRPO v1/v2 + Test-Time Scaling)**: Run `03_grpo_rlvr.ipynb` and `04_grpo_v2_and_test_time_scaling.ipynb`; diagnose Proxy-Reward Gaming & Format-Reward tradeoff, then combine **Execution-Guided Best-of-8 Majority Voting + 1-Turn Self-Repair** to reach **73.50% EX (+10.00% vs Baseline)** and **97.50% Executable Rate**.
+- [ ] **Week 4 (Full Dev Eval, GGUF Quantization, Demo & Resume)**: Run SFT vs GRPO v2 Best-of-8 ablation + Full Spider Dev (`N=1,034`), export GGUF (`Q4_K_M`), benchmark latency/VRAM, launch `deploy/app.py`, and publish model card on Hugging Face.
 
-## Experiment Results (Spider Dev, N=200 Fast Eval / Full Eval Pending)
+## Experiment Results (Spider Dev, N=200 Fast Eval / Full Eval Next)
 
-| Stage / Model | Quantization | Spider Dev EX (%) | Executable Rate (%) | Strict Format (%) | Avg `<think>` Chars | Avg SQLite Latency |
+| Stage / Model | Inference Mode | Spider Dev EX (%) | Executable Rate (%) | Strict Format (%) | Avg `<think>` Chars | Avg SQLite Latency |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
-| Qwen3-4B Zero-Shot (Baseline) | 4-bit | 63.50% | 86.50% | 0.00% | 0.0 | 3.73 ms |
-| Qwen3-4B + Stage-1 SFT (QLoRA + Response-Only Loss) | 4-bit | **68.00%** (+4.50%) | 86.50% | **100.00%** | 183.6 | 4.11 ms |
-| Qwen3-4B + SFT + GRPO v1 (Unfiltered, Aux-Heavy Reward) | 4-bit | 66.50% (-1.50%) | **88.00%** (+1.50%) | **100.00%** | 183.5 | 4.06 ms |
-| Qwen3-4B + SFT + GRPO v2 (Hard-Curriculum + EX-Dominant Reward) | 4-bit | *Next* | *Next* | *Next* | *Next* | *Next* |
-| Best Checkpoint + Execution-Guided Voting (Best-of-N) | 4-bit / GGUF `Q4_K_M` | *Next* | *Next* | *Next* | *Next* | *Next* |
+| Qwen3-4B Zero-Shot (Baseline) | Greedy (Pass@1) | 63.50% | 86.50% | 0.00% | 0.0 | 3.73 ms |
+| Qwen3-4B + Stage-1 SFT (QLoRA + Response-Only Loss) | Greedy (Pass@1) | 68.00% (+4.50%) | 86.50% | **100.00%** | 183.6 | 4.11 ms |
+| Qwen3-4B + SFT + GRPO v1 (Unfiltered, Aux-Heavy) | Greedy (Pass@1) | 66.50% | 88.00% | **100.00%** | 183.5 | 4.06 ms |
+| Qwen3-4B + SFT + GRPO v2 (Hard-Curriculum, `EX=+2.0`) | Greedy (Pass@1) | 66.50% | 86.00% | 56.00% | 103.3 | 4.03 ms |
+| Qwen3-4B + GRPO v2 + 1-Turn Self-Repair | Greedy + Repair | 67.50% | 91.00% | 48.50% | 87.7 | 3.94 ms |
+| **Qwen3-4B + GRPO v2 + Best-of-8 Voting + Self-Repair** | **Test-Time Scaling** | **73.50% (+10.00%)** | **97.50%** | 49.50% | 90.5 | 3.98 ms |
+| Best Model (Deployed GGUF `Q4_K_M`) | Full Dev (`N=1,034`) | *Next* | *Next* | *Next* | *Next* | *Next* |
 
-### Error Taxonomy Evolution (Error-Driven Post-Training Diagnosis)
-| Error Category | Baseline (73 fails) | Stage-1 SFT (64 fails) | GRPO v1 (67 fails) | Insight & Next Action |
-| :--- | :---: | :---: | :---: | :--- |
-| `syntax_error` | 22 | **0** (-22) | **0** | 100% eliminated by Stage-1 SFT + Response-Only Loss |
-| `forbidden_or_empty` | 3 | **0** (-3) | **0** | 100% eliminated (`Strict Format`: 0% → 100%) |
-| `schema_hallucination` | 2 | 27 (+25) | **24** (-3) | Targeted `-0.25` penalty reduced hallucinations & lifted Exec Rate to **88.00%** |
-| `wrong_result` | 46 | **37** (-9) | 43 (+6) | **Proxy-Reward Gaming**: strong syntax/schema penalty vs. unweighted easy prompts encouraged "safe but wrong" simple SQL → fix via Hard-Curriculum + EX-dominant reward (`+2.0`) |
+### Error Taxonomy Evolution (Error-Driven Post-Training & Test-Time Scaling)
+| Error Category | Baseline | Stage-1 SFT | GRPO v1 | GRPO v2 | + Self-Repair | **+ Best-of-8 + Repair** | Key Engineering Insight |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| `syntax_error` | 22 | **0** | **0** | **0** | **0** | **0** | Eliminated 100% by Stage-1 SFT |
+| `forbidden_or_empty` | 3 | **0** | **0** | **0** | **0** | **0** | Eliminated 100% by Stage-1 SFT |
+| `schema_hallucination` | 2 | 27 | 24 | 28 | 18 | **5** | Self-Repair cut hallucinations by 36%; Best-of-8 + Repair cut them by **82% (28 → 5)** |
+| `wrong_result` | 46 | **37** | 43 | 39 | 47 | 48 | Remaining bottleneck is pure semantic/SQL logic; GRPO v2 also revealed format-weight compression (`0.2 -> 0.1`) caused `<think>` skipping (`100% -> 56%`) |
 
 ## Local Quickstart (Verify Code Before Uploading to Colab)
 
