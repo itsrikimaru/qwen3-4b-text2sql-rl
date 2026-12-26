@@ -50,16 +50,17 @@ flowchart LR
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
 | Qwen3-4B Zero-Shot (Baseline) | 4-bit | 63.50% | 86.50% | 0.00% | 0.0 | 3.73 ms |
 | Qwen3-4B + Stage-1 SFT (QLoRA + Response-Only Loss) | 4-bit | **68.00%** (+4.50%) | 86.50% | **100.00%** | 183.6 | 4.11 ms |
-| Qwen3-4B + SFT + GRPO (RLVR + Schema Penalty) | 4-bit | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
-| Qwen3-4B + SFT + GRPO (Deployed) | GGUF `Q4_K_M` | *TBD* | *TBD* | *TBD* | *TBD* | *TBD* |
+| Qwen3-4B + SFT + GRPO v1 (Unfiltered, Aux-Heavy Reward) | 4-bit | 66.50% (-1.50%) | **88.00%** (+1.50%) | **100.00%** | 183.5 | 4.06 ms |
+| Qwen3-4B + SFT + GRPO v2 (Hard-Curriculum + EX-Dominant Reward) | 4-bit | *Next* | *Next* | *Next* | *Next* | *Next* |
+| Best Checkpoint + Execution-Guided Voting (Best-of-N) | 4-bit / GGUF `Q4_K_M` | *Next* | *Next* | *Next* | *Next* | *Next* |
 
 ### Error Taxonomy Evolution (Error-Driven Post-Training Diagnosis)
-| Error Category | Baseline (73 fails) | Stage-1 SFT (64 fails) | Insight & Action |
-| :--- | :---: | :---: | :--- |
-| `syntax_error` | 22 | **0** (-22) | 100% eliminated by Stage-1 SFT + Response-Only Loss |
-| `forbidden_or_empty` | 3 | **0** (-3) | 100% eliminated (`Strict Format`: 0% → 100%) |
-| `wrong_result` | 46 | **37** (-9) | Logic improved; remaining 37 targeted by GRPO `+1.0` EX reward |
-| `schema_hallucination` | 2 | **27** (+25) | Cross-DB SFT memorization shift → directly targeted with `-0.25` Schema Hallucination Penalty in Stage-2 GRPO |
+| Error Category | Baseline (73 fails) | Stage-1 SFT (64 fails) | GRPO v1 (67 fails) | Insight & Next Action |
+| :--- | :---: | :---: | :---: | :--- |
+| `syntax_error` | 22 | **0** (-22) | **0** | 100% eliminated by Stage-1 SFT + Response-Only Loss |
+| `forbidden_or_empty` | 3 | **0** (-3) | **0** | 100% eliminated (`Strict Format`: 0% → 100%) |
+| `schema_hallucination` | 2 | 27 (+25) | **24** (-3) | Targeted `-0.25` penalty reduced hallucinations & lifted Exec Rate to **88.00%** |
+| `wrong_result` | 46 | **37** (-9) | 43 (+6) | **Proxy-Reward Gaming**: strong syntax/schema penalty vs. unweighted easy prompts encouraged "safe but wrong" simple SQL → fix via Hard-Curriculum + EX-dominant reward (`+2.0`) |
 
 ## Local Quickstart (Verify Code Before Uploading to Colab)
 
