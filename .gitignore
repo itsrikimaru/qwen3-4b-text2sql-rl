@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+
+# Data & Databases (large files)
+data/raw/
+data/spider/
+data/processed/*.jsonl
+*.sqlite
+*.db
+
+# Models, Checkpoints & Logs
+outputs/
+checkpoints/
+merged_models/
+gguf_models/
+wandb/
+swanlog/
+*.safetensors
+*.bin
+*.gguf
+
+# IDE / OS
+.DS_Store
+.vscode/
+.idea/
+.ipynb_checkpoints/

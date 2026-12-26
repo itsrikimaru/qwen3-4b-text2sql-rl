@@ -1,0 +1,204 @@
+"""Local unit tests verifying prompts, SQLite sandbox, GRPO rewards, data prep, eval, and notebooks."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import sqlite3
+import tempfile
+import unittest
+
+from src.data_prep import prepare_records
+from src.evaluate import evaluate_predictions, format_markdown_report
+from src.prompts import build_chat_messages, check_format, extract_sql, extract_thinking
+from src.rewards import (
+    compute_detailed_rewards,
+    format_reward_func,
+    length_and_repetition_penalty_func,
+    sql_execution_reward_func,
+    sql_syntax_reward_func,
+)
+from src.sql_executor import (
+    check_sql_equivalence,
+    execute_sql_readonly,
+    extract_sqlite_schema,
+)
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _create_test_db(db_path: Path) -> None:
+    conn = sqlite3.connect(db_path)
+    cur = conn.cursor()
+    cur.executescript(
+        """
+        CREATE TABLE students (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            major TEXT NOT NULL,
+            gpa REAL NOT NULL
+        );
+        INSERT INTO students VALUES
+            (1, 'Alice', 'CS', 3.9),
+            (2, 'Bob', 'CS', 3.5),
+            (3, 'Carol', 'Math', 3.8);
+        """
+    )
+    conn.commit()
+    conn.close()
+
+
+class TestCorePipeline(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp_dir = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp_dir.name)
+        self.db_dir = self.root / "database"
+        self.db_path = self.db_dir / "school" / "school.sqlite"
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        _create_test_db(self.db_path)
+
+    def tearDown(self) -> None:
+        self.tmp_dir.cleanup()
+
+    def test_prompts_and_parser(self) -> None:
+        resp = "<think>\nFilter CS students and count them.\n</think>\n<sql>\nSELECT COUNT(*) FROM students WHERE major = 'CS';\n</sql>"
+        self.assertEqual(extract_sql(resp), "SELECT COUNT(*) FROM students WHERE major = 'CS'")
+        self.assertIn("Filter CS", extract_thinking(resp) or "")
+        self.assertTrue(check_format(resp)["strict"])
+
+        fenced = "Sure, here it is:\n```sql\nSELECT name FROM students;\n```"
+        self.assertEqual(extract_sql(fenced), "SELECT name FROM students")
+        self.assertFalse(check_format(fenced)["strict"])
+
+        msgs = build_chat_messages("How many students?", "CREATE TABLE students (id INT);", db_id="school")
+        self.assertEqual(len(msgs), 2)
+        self.assertEqual(msgs[0]["role"], "system")
+
+    def test_sqlite_sandbox_and_equivalence(self) -> None:
+        # Read-only execution succeeds
+        res = execute_sql_readonly(self.db_path, "SELECT name FROM students WHERE major = 'CS'")
+        self.assertTrue(res.success)
+        self.assertEqual(len(res.rows), 2)
+
+        # Mutating SQL is blocked before hitting DB
+        bad = execute_sql_readonly(self.db_path, "DROP TABLE students")
+        self.assertFalse(bad.success)
+        self.assertEqual(bad.error_category, "forbidden_or_empty")
+
+        # Schema hallucination is categorized accurately
+        halluc = execute_sql_readonly(self.db_path, "SELECT salary FROM students")
+        self.assertFalse(halluc.success)
+        self.assertEqual(halluc.error_category, "schema_hallucination")
+
+        # Order-agnostic equivalence when gold has no ORDER BY
+        eq = check_sql_equivalence(
+            self.db_path,
+            pred_sql="SELECT name FROM students WHERE major = 'CS' ORDER BY name DESC",
+            gold_sql="SELECT name FROM students WHERE major = 'CS'",
+        )
+        self.assertTrue(eq["execution_match"])
+
+        # Order-sensitive equivalence when gold has ORDER BY
+        neq = check_sql_equivalence(
+            self.db_path,
+            pred_sql="SELECT name FROM students ORDER BY gpa ASC",
+            gold_sql="SELECT name FROM students ORDER BY gpa DESC",
+        )
+        self.assertFalse(neq["execution_match"])
+
+        # Schema extraction works cleanly
+        ddl = extract_sqlite_schema(self.db_path, include_sample_rows=1)
+        self.assertIn("CREATE TABLE students", ddl)
+        self.assertIn("Alice", ddl)
+
+    def test_verifiable_grpo_rewards(self) -> None:
+        gold = "SELECT COUNT(*) FROM students WHERE major = 'CS'"
+        good_resp = (
+            "<think>\nCount rows in students where major is CS.\n</think>\n"
+            "<sql>\nSELECT COUNT(id) FROM students WHERE major = 'CS'\n</sql>"
+        )
+        wrong_resp = (
+            "<think>\nCount everyone.\n</think>\n"
+            "<sql>\nSELECT COUNT(*) FROM students\n</sql>"
+        )
+        broken_resp = "DROP TABLE students;"
+
+        # Conversational TRL format support
+        completions = [
+            [{"role": "assistant", "content": good_resp}],
+            [{"role": "assistant", "content": wrong_resp}],
+            [{"role": "assistant", "content": broken_resp}],
+        ]
+        paths = [str(self.db_path)] * 3
+        golds = [gold] * 3
+
+        r_fmt = format_reward_func(completions)
+        r_syn = sql_syntax_reward_func(completions, db_path=paths)
+        r_ex = sql_execution_reward_func(completions, db_path=paths, gold_sql=golds)
+        r_len = length_and_repetition_penalty_func(completions)
+
+        self.assertEqual(r_fmt, [0.2, 0.2, 0.0])
+        self.assertEqual(r_syn, [0.3, 0.3, -0.1])
+        self.assertEqual(r_ex, [1.0, 0.0, 0.0])
+        self.assertEqual(r_len, [0.0, 0.0, 0.0])
+
+        detail = compute_detailed_rewards(good_resp, str(self.db_path), gold)
+        self.assertEqual(detail["total"], 1.5)
+
+        # Repetition / overthinking triggers negative penalty
+        looping = "<think>" + ("check table students again " * 80) + "</think><sql>SELECT 1</sql>"
+        self.assertLess(length_and_repetition_penalty_func([looping])[0], 0.0)
+
+    def test_data_prep_and_evaluation(self) -> None:
+        raw = [
+            {"db_id": "school", "question": "How many CS students?", "query": "SELECT COUNT(*) FROM students WHERE major = 'CS'"},
+            {"db_id": "school", "question": "Bad gold query", "query": "SELECT non_existent_col FROM students"},
+            {"db_id": "missing_db", "question": "Missing DB", "query": "SELECT 1"},
+        ]
+        records, stats = prepare_records(raw, db_dir=self.db_dir, verify_gold_execution=True)
+        self.assertEqual(stats["kept"], 1)
+        self.assertEqual(stats["skipped_invalid_gold_sql"], 1)
+        self.assertEqual(stats["skipped_missing_db"], 1)
+        self.assertEqual(len(records), 1)
+
+        preds = [
+            {
+                "id": 0,
+                "db_id": "school",
+                "db_path": str(self.db_path),
+                "question": "How many CS students?",
+                "gold_sql": "SELECT COUNT(*) FROM students WHERE major = 'CS'",
+                "raw_response": "<think>Count CS rows.</think>\n<sql>SELECT COUNT(*) FROM students WHERE major = 'CS'</sql>",
+            },
+            {
+                "id": 1,
+                "db_id": "school",
+                "db_path": str(self.db_path),
+                "question": "Highest GPA?",
+                "gold_sql": "SELECT MAX(gpa) FROM students",
+                "raw_response": "<think>Hallucinate column.</think>\n<sql>SELECT MAX(score) FROM students</sql>",
+            },
+        ]
+        summary, details = evaluate_predictions(preds)
+        self.assertEqual(summary["total_evaluated"], 2)
+        self.assertEqual(summary["execution_accuracy_pct"], 50.0)
+        self.assertEqual(summary["executable_rate_pct"], 50.0)
+        self.assertEqual(summary["strict_format_rate_pct"], 100.0)
+        self.assertEqual(summary["error_taxonomy"]["schema_hallucination"], 1)
+        self.assertEqual(len(details), 2)
+
+        md = format_markdown_report(summary, model_label="Test Model")
+        self.assertIn("50.00%", md)
+
+    def test_notebooks_are_valid_json(self) -> None:
+        nb_dir = PROJECT_ROOT / "notebooks"
+        nb_files = sorted(nb_dir.glob("*.ipynb"))
+        self.assertEqual(len(nb_files), 3)
+        for nb_path in nb_files:
+            data = json.loads(nb_path.read_text(encoding="utf-8"))
+            self.assertEqual(data["nbformat"], 4)
+            self.assertGreater(len(data["cells"]), 3)
+
+
+if __name__ == "__main__":
+    unittest.main()
