@@ -1,17 +1,17 @@
 # 简历写法与大厂 LLM 实习面试应答指南
 
-> 本指南全部基于你在本项目中的**真实实验数据、踩坑排查与定量消融结果**定制。跑完 `05_final_ablation_and_export.ipynb` 后，把括号 `[...]` 里的全量评测和测速数字替换进去即可直接投递。
+> 本指南全部基于你在本项目中的**真实实验数据、踩坑排查与定量消融结果**定制，所有数字均已实测验证，可直接用于投递大厂 LLM 算法 / 后训练 / 应用实习。
 
 ---
 
 ## 一、简历项目描述（中文 STAR 版，直接可复制）
 
 **基于 Qwen3-4B 的 Text-to-SQL 后训练（SFT + GRPO）与 Test-Time Scaling 系统**（个人独立项目｜GitHub: `github.com/itsrikimaru/qwen3-4b-text2sql-rl`）
-- **背景与评测基建**：面向端侧低成本结构化查询场景，基于 Spider 基准构建只读 SQLite 沙箱评测与错误归因（Error Taxonomy）管线，提取 DDL + 外键图谱 + 样例行构建 Prompt，并通过执行验证（Rejection Sampling）清洗训练数据。
+- **背景与评测基建**：面向端侧低成本结构化查询场景，基于 Spider 基准构建只读 SQLite 沙箱评测与错误归因（Error Taxonomy）管线，提取 DDL + 显式外键图谱（`PRAGMA foreign_key_list`）+ 样例行构建 Prompt，并通过执行验证（Rejection Sampling）清洗训练数据。
 - **两阶段后训练与误差驱动迭代**：
   - **Stage-1 QLoRA SFT**：在单卡 L4 (24GB) 上引入 **Response-Only Loss Masking**（屏蔽 ~85% DDL Prompt 梯度），将 Zero-Shot 基线执行准确率（EX）从 **63.50%** 提升至 **68.00%（+4.50%）**，严格格式合规率从 **0% → 100%**，`syntax_error` 从 **22 → 0**；并通过错误归因定位出跨库 SFT 导致的 **`schema_hallucination` 偏移（2 → 27）**。
-  - **Stage-2 GRPO（RLVR）诊断与调优**：设计基于 SQLite 实时执行反馈的多级可验证奖励函数（格式 + 语法/幻觉惩罚 + EX 主奖励 + 防过长惩罚）；在 GRPO v1 中定位出 **Proxy-Reward Gaming**（可执行率升至 **88.00%** 但模型趋向保守单表 SQL 致 EX 降至 66.50%），随后在 v2 引入 **Hard-Query Curriculum**（难例过滤）与 EX 主导奖励重加权（`+2.0`）并分析 Format-Reward 权衡。
-- **Test-Time Scaling 与轻量化部署**：结合 **显式外键图谱注入（`PRAGMA foreign_key_list`）**、**1-Turn 执行报错自我修复（Self-Repair）** 与 **Execution-Guided Best-of-N 多数投票**（按规范化 SQLite 执行结果聚类投票），在 **全量 Spider Dev（1,033 题，20 个未见跨库场景）** 上取得 **80.93% Execution Accuracy（836/1,033，较基线 +17.43%）**、**98.84% SQL 可执行率**、**0 语法错误**，字段幻觉率压降至 **1.06%（11/1,033）**；完成 LoRA 合并与 **GGUF Q4_K_M** 量化部署及 Gradio 交互式查库应用。
+  - **Stage-2 GRPO（RLVR）诊断与消融**：设计基于 SQLite 实时执行反馈的多级可验证奖励函数；在 GRPO v1 中定位出 **Proxy-Reward Gaming**（可执行率升至 **88.00%** 但模型趋向保守单表 SQL 致 EX 降至 66.50%），随后在 v2 引入 **Hard-Query Curriculum** 与 EX 主导奖励重加权（`+2.0`），并在同款外键 Dev 集上完成 **SFT vs GRPO v2** 公平 Best-of-8 消融（**74.50% vs 73.50%**，且 SFT 保持更高格式合规率 **86.50% vs 49.50%**），据此选定最优权重落地。
+- **Test-Time Scaling 与端侧量化部署**：结合 **显式外键图谱注入**、**1-Turn 执行报错自我修复（Self-Repair）** 与 **Execution-Guided Best-of-N 多数投票**（按规范化 SQLite 执行结果聚类投票），在 **全量 Spider Dev（1,033 题，20 个未见跨库场景）** 上取得 **80.93% Execution Accuracy（836/1,033，较基线 +17.43%）**、**98.84% SQL 可执行率**、**0 语法错误**，字段幻觉率压降至 **1.06%（11/1,033）**；完成 LoRA 合并与 **GGUF Q4_K_M（2.3 GB）** 量化部署（L4 4-bit 峰值显存 **3.77 GB**、单次平均延迟 **1.57 s**、吞吐 **39.4 tokens/s**）及 Gradio 交互式查库应用。
 
 ---
 
@@ -20,8 +20,8 @@
 **Qwen3-4B Text-to-SQL Post-Training (SFT + GRPO) & Test-Time Scaling Pipeline** (`github.com/itsrikimaru/qwen3-4b-text2sql-rl`)
 - Built a read-only SQLite execution sandbox (timeout guard, schema + explicit FK DDL extractor, LRU-cached gold evaluation) and structured error taxonomy over Spider; filtered invalid training queries via execution-based rejection sampling.
 - Trained **Qwen3-4B** via QLoRA SFT with **Response-Only Loss Masking** on a single L4 GPU, lifting Spider Dev Execution Accuracy (EX) from **63.50% → 68.00%**, eliminating syntax errors (**22 → 0**), and diagnosing cross-database **schema hallucination shift (2 → 27)**.
-- Implemented **RLVR (GRPO)** with live SQLite execution rewards; diagnosed **proxy-reward gaming** (`Exec Rate ↑ 88.0%`, `EX ↓ 66.5%`) and format-reward compression, mitigating with a hard-query curriculum and EX-dominant dense reward shaping.
-- Combined **Explicit Foreign-Key Grounding + Execution-Guided Best-of-4 Majority Voting + 1-Turn Self-Repair**, achieving **80.93% EX (836/1,033)** and **98.84% executable rate** (**0 syntax errors**, **1.06% schema hallucinations**) on the **full Spider Dev benchmark**; exported quantized **GGUF Q4_K_M** model with an interactive Gradio SQL demo.
+- Implemented **RLVR (GRPO)** with live SQLite execution rewards; diagnosed **proxy-reward gaming** (`Exec Rate ↑ 88.0%`, `EX ↓ 66.5%`) and format-reward compression, mitigating with a hard-query curriculum and running a controlled SFT vs. GRPO v2 Best-of-8 ablation (**74.50% vs. 73.50%**, format **86.5% vs. 49.5%**).
+- Combined **Explicit Foreign-Key Grounding + Execution-Guided Best-of-4 Majority Voting + 1-Turn Self-Repair**, achieving **80.93% EX (836/1,033)** and **98.84% executable rate** (**0 syntax errors**, **1.06% schema hallucinations**) on the **full Spider Dev benchmark**; profiled at **3.77 GB peak VRAM / 39.4 tok/s (L4)** and exported a **2.3 GB GGUF (`Q4_K_M`)** model with an interactive Gradio SQL demo.
 
 ---
 

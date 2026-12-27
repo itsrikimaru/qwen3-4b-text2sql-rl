@@ -1,6 +1,6 @@
 # Qwen3-4B Text-to-SQL: Two-Stage Post-Training (SFT + GRPO) & Test-Time Scaling
 
-> **Headline Result (Full Spider Dev, N=1,033):** **80.93% Execution Accuracy (EX)** (+17.43% over Zero-Shot Baseline) | **98.84% SQL Executable Rate** | **0 Syntax Errors** | **1.06% Schema Hallucination (11/1,033)** — trained and evaluated on a single **Colab Pro L4 (24GB)** GPU.
+> **Headline Result (Full Spider Dev, N=1,033):** **80.93% Execution Accuracy (EX)** (+17.43% over Zero-Shot Baseline) | **98.84% SQL Executable Rate** | **0 Syntax Errors** | **1.06% Schema Hallucination (11/1,033)** | **3.77 GB Peak VRAM (39.4 tok/s on L4)** | **2.3 GB GGUF (`Q4_K_M`)** — trained and evaluated on a single **Colab Pro L4 (24GB)** GPU.
 
 An end-to-end post-training, verifiable reinforcement learning (RLVR), benchmark evaluation, Test-Time Scaling, and lightweight deployment project built on **Qwen3-4B** for **Text-to-SQL** (Spider benchmark).
 
@@ -61,16 +61,23 @@ flowchart LR
 | Qwen3-4B + SFT + GRPO v2 (Hard-Curriculum, `EX=+2.0`) | Dev (N=200) | Greedy (Pass@1) | 66.50% | 86.00% | 56.00% | 103.3 | 4.03 ms |
 | Qwen3-4B + GRPO v2 + 1-Turn Self-Repair | Dev (N=200) | Greedy + Repair | 67.50% | 91.00% | 48.50% | 87.7 | 3.94 ms |
 | Qwen3-4B + GRPO v2 + Best-of-8 Voting + Self-Repair | Dev (N=200) | Test-Time Scaling | 73.50% (+10.00%) | 97.50% | 49.50% | 90.5 | 3.98 ms |
-| **Qwen3-4B Best Model + Explicit FK + Best-of-4 + Repair** | **Full Spider Dev (N=1,033)** | **Test-Time Scaling** | **80.93% (836/1,033)** | **98.84%** | **94.87%** | **177.1** | **9.25 ms** |
+| Qwen3-4B + Stage-1 SFT + Explicit FK + Best-of-8 + Repair | Dev (N=200) | Test-Time Scaling | **74.50% (+11.00%)** | **98.00%** | 86.50% | 157.6 | 5.77 ms |
+| **Qwen3-4B Winning Model (SFT) + FK + Best-of-4 + Repair** | **Full Spider Dev (N=1,033)** | **Test-Time Scaling** | **80.93% (836/1,033)** | **98.84%** | **94.87%** | **177.1** | **9.25 ms** |
+
+### Inference Efficiency & Quantization Profile (NVIDIA L4, 20-Query Benchmark)
+| Artifact / Runtime | Footprint / Peak VRAM | Avg Latency | Avg New Tokens | Throughput |
+| :--- | :---: | :---: | :---: | :---: |
+| 4-bit QLoRA Adapter (`outputs/sft_qwen3_4b/final_adapter`) | **3.77 GB** Peak VRAM | **1,570.1 ms** | 61.9 | **39.4 tokens/s** |
+| Merged GGUF Quantized (`Qwen3-4B-Instruct-2507.Q4_K_M.gguf`) | **2.3 GB** Disk (~2.8 GB RAM) | Local Mac / Edge CPU+Metal | — | Ollama Ready |
 
 ### Error Taxonomy Evolution (Error-Driven Post-Training & Test-Time Scaling)
-| Error Category | Baseline (N=200) | Stage-1 SFT (N=200) | GRPO v1 (N=200) | GRPO v2 (N=200) | GRPO v2 + Best-of-8 (N=200) | **Full Dev Best + FK + Best-of-4 (N=1,033)** | Key Engineering Insight |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| `syntax_error` | 22 (11.0%) | **0** | **0** | **0** | **0** | **0 (0.00%)** | Eliminated 100% by Stage-1 SFT + Response-Only Loss |
-| `forbidden_or_empty` | 3 (1.5%) | **0** | **0** | **0** | **0** | **0 (0.00%)** | Eliminated 100% by Stage-1 SFT |
-| `schema_hallucination` | 2 (1.0%) | 27 (13.5%) | 24 (12.0%) | 28 (14.0%) | 5 (2.5%) | **11 (1.06%)** | Explicit FK DDL + Execution Voting + 1-Turn Self-Repair crushed hallucinations by **92%** vs SFT |
-| `wrong_result` | 46 (23.0%) | 37 (18.5%) | 43 (21.5%) | 39 (19.5%) | 48 (24.0%) | **185 (17.91%)** | Remaining failures are pure multi-table/edge-case semantic logic |
-| `other_runtime_error` | 0 | 0 | 0 | 0 | 0 | **1 (0.10%)** | Virtually zero runtime failures across all 20 unseen databases |
+| Error Category | Baseline (N=200) | Stage-1 SFT (N=200) | GRPO v1 (N=200) | GRPO v2 (N=200) | GRPO v2 + Best-of-8 (N=200) | SFT + FK + Best-of-8 (N=200) | **Full Dev Best + FK + Best-of-4 (N=1,033)** | Key Engineering Insight |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| `syntax_error` | 22 (11.0%) | **0** | **0** | **0** | **0** | **0** | **0 (0.00%)** | Eliminated 100% by Stage-1 SFT + Response-Only Loss |
+| `forbidden_or_empty` | 3 (1.5%) | **0** | **0** | **0** | **0** | **0** | **0 (0.00%)** | Eliminated 100% by Stage-1 SFT |
+| `schema_hallucination` | 2 (1.0%) | 27 (13.5%) | 24 (12.0%) | 28 (14.0%) | 5 (2.5%) | **4 (2.0%)** | **11 (1.06%)** | Explicit FK DDL + Execution Voting + 1-Turn Self-Repair crushed hallucinations by **92%** vs SFT |
+| `wrong_result` | 46 (23.0%) | 37 (18.5%) | 43 (21.5%) | 39 (19.5%) | 48 (24.0%) | 47 (23.5%) | **185 (17.91%)** | Fair N=200 ablation proved SFT+FK (74.5%, 86.5% format) beat GRPO v2 (73.5%, 49.5% format) |
+| `other_runtime_error` | 0 | 0 | 0 | 0 | 0 | 0 | **1 (0.10%)** | Virtually zero runtime failures across all 20 unseen databases |
 
 ## Local Quickstart (Verify Code Before Uploading to Colab)
 
