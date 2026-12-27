@@ -743,8 +743,6 @@ def main() -> None:
         primary_hue="indigo",
         secondary_hue="sky",
         neutral_hue="slate",
-        font=[gr.themes.GoogleFont("Inter"), "PingFang SC", "Microsoft YaHei", "ui-sans-serif", "sans-serif"],
-        font_mono=[gr.themes.GoogleFont("JetBrains Mono"), "ui-monospace", "monospace"],
     )
     demo = build_demo(default_db=default_db, api_base=args.api_base, model_name=args.model, api_key=args.api_key)
     demo.launch(
