@@ -1,12 +1,11 @@
-"""Qwen3-4B Text-to-SQL Studio — Modern Gradio 6 Interface inspired by WrenAI / DB-GPT / Chat2DB.
+"""Qwen3-4B 自然语言查库工作台（Text-to-SQL Studio）— 明亮清新全中文 Gradio 6 界面。
 
-Features:
-- Clean Data-Studio 2-column layout with Hero Metrics Banner (80.93% Full Spider Dev EX)
-- Interactive SQLite Database Explorer (Live DB stats, Table Data Preview, DDL + Foreign Keys)
-- Live Test-Time Scaling Controls (Greedy vs. Best-of-4 Execution Voting + 1-Turn Self-Repair)
-- Candidate Execution & Voting Diagnostics Table, CSV Export, and Session Query History
+核心特性：
+- 明亮清爽浅色主题（亮白卡片 + 浅蓝紫渐变顶部战绩栏），无论系统深浅色均保持明亮通透
+- 左侧数据库浏览器：自动统计表数/行数/外键数、数据表实时预览、DDL 与外键图谱高亮
+- 右侧自然语言查库工作台：一键中文示例、4 项实时 KPI 卡片、CSV 导出、Best-of-4 投票诊断、历史记录
 
-Usage:
+启动命令：
   python deploy/app.py --api-base http://localhost:11434/v1 --model qwen3-4b-sql --create-sample-db
 """
 
@@ -40,25 +39,58 @@ from src.prompts import build_chat_messages, extract_sql, extract_thinking
 from src.sql_executor import execute_sql_readonly, extract_sqlite_schema
 
 EXAMPLE_QUESTIONS = [
-    "What is the total completed order amount for customers in Shanghai?",
-    "List each customer's name, city, and total completed spending, ordered from highest to lowest.",
-    "Which customers have cancelled orders, and what products did they cancel?",
-    "How many customers signed up in each year, ordered by year?",
+    "上海客户已完成订单的总金额是多少？",
+    "列出每位客户的姓名、所在城市以及已完成订单的总消费额，按总消费从高到低排序",
+    "哪些客户有已取消的订单？他们分别取消了什么商品？",
+    "统计每年注册的客户人数，按注册年份升序排列",
 ]
 
+LIGHT_MODE_HEAD = """
+<script>
+(() => {
+  const forceLight = () => {
+    document.documentElement.classList.remove('dark');
+    document.body.classList.remove('dark');
+    document.documentElement.style.colorScheme = 'light';
+  };
+  forceLight();
+  const obs = new MutationObserver(forceLight);
+  obs.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+  obs.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+})();
+</script>
+"""
+
 CUSTOM_CSS = """
+:root, body, .gradio-container {
+    --body-background-fill: #f8fafc !important;
+    --background-fill-primary: #ffffff !important;
+    --background-fill-secondary: #f1f5f9 !important;
+    --border-color-primary: #e2e8f0 !important;
+    --body-text-color: #0f172a !important;
+    --body-text-color-subdued: #475569 !important;
+    --block-background-fill: #ffffff !important;
+    --block-border-color: #e2e8f0 !important;
+    --block-label-background-fill: #f8fafc !important;
+    --block-label-text-color: #334155 !important;
+    --input-background-fill: #ffffff !important;
+    --input-border-color: #cbd5e1 !important;
+    background-color: #f8fafc !important;
+    color: #0f172a !important;
+}
 .gradio-container {
     max-width: 1440px !important;
     margin: 0 auto !important;
+    padding-top: 14px !important;
 }
 .hero-banner {
-    background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 55%, #312e81 100%);
-    border: 1px solid rgba(129, 140, 248, 0.28);
+    background: linear-gradient(135deg, #eef2ff 0%, #e0f2fe 52%, #ecfdf5 100%);
+    border: 1px solid #c7d2fe;
     border-radius: 16px;
     padding: 20px 26px;
-    color: #f8fafc;
-    margin-bottom: 14px;
-    box-shadow: 0 10px 30px -12px rgba(15, 23, 42, 0.45);
+    color: #0f172a;
+    margin-bottom: 16px;
+    box-shadow: 0 8px 24px -12px rgba(79, 70, 229, 0.18);
 }
 .hero-top {
     display: flex;
@@ -69,15 +101,15 @@ CUSTOM_CSS = """
 }
 .hero-title {
     font-size: 1.55rem;
-    font-weight: 700;
+    font-weight: 800;
     letter-spacing: -0.02em;
     margin: 0;
-    color: #ffffff;
+    color: #1e1b4b;
 }
 .hero-sub {
     margin: 6px 0 0 0;
     font-size: 0.92rem;
-    color: #cbd5e1;
+    color: #475569;
 }
 .badge-row {
     display: flex;
@@ -85,76 +117,90 @@ CUSTOM_CSS = """
     gap: 8px;
 }
 .metric-badge {
-    background: rgba(255, 255, 255, 0.10);
-    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
     border-radius: 999px;
-    padding: 5px 12px;
-    font-size: 0.78rem;
+    padding: 5px 13px;
+    font-size: 0.80rem;
     font-weight: 600;
-    color: #e2e8f0;
+    color: #334155;
     white-space: nowrap;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 .metric-badge.highlight {
-    background: rgba(16, 185, 129, 0.20);
-    border-color: rgba(52, 211, 153, 0.45);
-    color: #a7f3d0;
+    background: #ecfdf5;
+    border-color: #6ee7b7;
+    color: #047857;
+}
+.metric-badge.indigo {
+    background: #eef2ff;
+    border-color: #a5b4fc;
+    color: #3730a3;
 }
 .kpi-grid {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 10px;
-    margin: 6px 0 10px 0;
+    margin: 8px 0 12px 0;
 }
 @media (max-width: 768px) {
     .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .kpi-card {
-    background: var(--background-fill-secondary);
-    border: 1px solid var(--border-color-primary);
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
     border-radius: 12px;
-    padding: 10px 14px;
+    padding: 12px 15px;
+    box-shadow: 0 2px 6px -2px rgba(15, 23, 42, 0.05);
 }
 .kpi-label {
-    font-size: 0.74rem;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: var(--body-text-color-subdued);
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: #64748b;
     margin-bottom: 4px;
 }
 .kpi-value {
-    font-size: 1.05rem;
+    font-size: 1.08rem;
     font-weight: 700;
-    color: var(--body-text-color);
+    color: #0f172a;
 }
-.kpi-value.ok { color: #10b981; }
-.kpi-value.warn { color: #f59e0b; }
-.kpi-value.err { color: #ef4444; }
+.kpi-value.ok { color: #059669; }
+.kpi-value.warn { color: #d97706; }
+.kpi-value.err { color: #dc2626; }
 .db-stat-strip {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 8px;
-    margin: 4px 0 8px 0;
+    margin: 6px 0 10px 0;
 }
 .db-stat-box {
-    background: var(--background-fill-secondary);
-    border: 1px solid var(--border-color-primary);
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
     border-radius: 10px;
     padding: 8px 10px;
     text-align: center;
 }
 .db-stat-num {
-    font-size: 1.05rem;
-    font-weight: 700;
-    color: var(--body-text-color);
+    font-size: 1.12rem;
+    font-weight: 800;
+    color: #3730a3;
 }
 .db-stat-lbl {
-    font-size: 0.72rem;
-    color: var(--body-text-color-subdued);
+    font-size: 0.74rem;
+    color: #64748b;
 }
 .example-chip button {
-    font-size: 0.80rem !important;
+    font-size: 0.82rem !important;
     text-align: left !important;
     justify-content: flex-start !important;
+    background: #ffffff !important;
+    border: 1px solid #cbd5e1 !important;
+    color: #1e293b !important;
+}
+.example-chip button:hover {
+    background: #eef2ff !important;
+    border-color: #818cf8 !important;
+    color: #3730a3 !important;
 }
 """
 
@@ -252,15 +298,15 @@ def preview_table_rows(db_path: str | Path | None, table_name: str | None, limit
 def render_db_stats_html(info: dict[str, Any]) -> str:
     return (
         '<div class="db-stat-strip">'
-        f'<div class="db-stat-box"><div class="db-stat-num">{len(info["tables"])}</div><div class="db-stat-lbl">Tables</div></div>'
-        f'<div class="db-stat-box"><div class="db-stat-num">{info["total_rows"]}</div><div class="db-stat-lbl">Total Rows</div></div>'
-        f'<div class="db-stat-box"><div class="db-stat-num">{info["fk_count"]}</div><div class="db-stat-lbl">Foreign Keys</div></div>'
+        f'<div class="db-stat-box"><div class="db-stat-num">{len(info["tables"])}</div><div class="db-stat-lbl">数据表数量</div></div>'
+        f'<div class="db-stat-box"><div class="db-stat-num">{info["total_rows"]}</div><div class="db-stat-lbl">总记录行数</div></div>'
+        f'<div class="db-stat-box"><div class="db-stat-num">{info["fk_count"]}</div><div class="db-stat-lbl">外键关联</div></div>'
         "</div>"
     )
 
 
 def render_kpi_html(
-    status_text: str = "Ready",
+    status_text: str = "就绪（等待提问）",
     status_cls: str = "",
     rows_text: str = "—",
     llm_ms_text: str = "—",
@@ -268,10 +314,10 @@ def render_kpi_html(
 ) -> str:
     return (
         '<div class="kpi-grid">'
-        f'<div class="kpi-card"><div class="kpi-label">Execution Status</div><div class="kpi-value {status_cls}">{html.escape(status_text)}</div></div>'
-        f'<div class="kpi-card"><div class="kpi-label">Result Shape</div><div class="kpi-value">{html.escape(rows_text)}</div></div>'
-        f'<div class="kpi-card"><div class="kpi-label">LLM Latency</div><div class="kpi-value">{html.escape(llm_ms_text)}</div></div>'
-        f'<div class="kpi-card"><div class="kpi-label">SQLite Sandbox</div><div class="kpi-value">{html.escape(sql_ms_text)}</div></div>'
+        f'<div class="kpi-card"><div class="kpi-label">执行状态</div><div class="kpi-value {status_cls}">{html.escape(status_text)}</div></div>'
+        f'<div class="kpi-card"><div class="kpi-label">返回结果规模</div><div class="kpi-value">{html.escape(rows_text)}</div></div>'
+        f'<div class="kpi-card"><div class="kpi-label">模型推理耗时</div><div class="kpi-value">{html.escape(llm_ms_text)}</div></div>'
+        f'<div class="kpi-card"><div class="kpi-label">SQLite 沙箱耗时</div><div class="kpi-value">{html.escape(sql_ms_text)}</div></div>'
         "</div>"
     )
 
@@ -330,11 +376,11 @@ def build_candidate_diagnostics(
         is_winner = bool(res.success and win_sig is not None and sig == win_sig)
         rows.append(
             {
-                "Candidate": f"#{idx}" + (" (Greedy)" if idx == 1 else " (Sampled)"),
-                "Status": "OK" if res.success else res.error_category,
-                "Rows": len(res.rows) if res.success else 0,
-                "Consensus": "Winner" if is_winner else "",
-                "Generated SQL": sql,
+                "候选编号": f"#{idx}（{'贪心解码' if idx == 1 else '温度采样'}）",
+                "沙箱状态": "执行成功" if res.success else f"失败: {res.error_category}",
+                "返回行数": len(res.rows) if res.success else 0,
+                "投票结果": "多数胜出" if is_winner else "—",
+                "生成的 SQL": sql,
             }
         )
     return pd.DataFrame(rows)
@@ -350,82 +396,82 @@ def build_demo(default_db: Path | None, api_base: str, model_name: str, api_key:
     <div class="hero-banner">
       <div class="hero-top">
         <div>
-          <h1 class="hero-title">Qwen3-4B Text-to-SQL Studio</h1>
-          <p class="hero-sub">Two-Stage Post-Training (SFT + GRPO) · Execution-Guided Test-Time Scaling · Read-Only SQLite Sandbox</p>
+          <h1 class="hero-title">Qwen3-4B 自然语言查库工作台</h1>
+          <p class="hero-sub">端侧私有化 Text-to-SQL · 两阶段后训练（SFT + GRPO）· 执行反馈 Test-Time Scaling · 只读 SQLite 安全沙箱</p>
         </div>
         <div class="badge-row">
-          <span class="metric-badge highlight">Full Spider Dev EX: 80.93%</span>
-          <span class="metric-badge highlight">Executable: 98.84%</span>
-          <span class="metric-badge">0 Syntax Errors</span>
+          <span class="metric-badge highlight">全量 Spider Dev EX：80.93%</span>
+          <span class="metric-badge highlight">SQL 可执行率：98.84%</span>
+          <span class="metric-badge indigo">0 语法错误 · 本地离线</span>
           <span class="metric-badge">GGUF Q4_K_M · 2.3 GB</span>
         </div>
       </div>
     </div>
     """
 
-    with gr.Blocks(title="Qwen3-4B Text-to-SQL Studio") as demo:
+    with gr.Blocks(title="Qwen3-4B 自然语言查库工作台") as demo:
         history_state = gr.State([])
         gr.HTML(hero_html)
 
         with gr.Row(equal_height=False):
-            # ── Left Sidebar: Database & Engine Inspector ─────────────────────
+            # ── 左侧栏：数据库浏览器与推理配置 ────────────────────────────────
             with gr.Column(scale=4, min_width=320):
                 with gr.Group():
                     db_file = gr.File(
-                        label="SQLite Database (.sqlite / .db)",
+                        label="选择或上传 SQLite 数据库（.sqlite / .db）",
                         value=str(default_db) if default_db and default_db.exists() else None,
                         file_types=[".sqlite", ".db"],
                     )
                     db_stats_html = gr.HTML(render_db_stats_html(init_info))
 
                 with gr.Tabs():
-                    with gr.Tab("Table Explorer"):
+                    with gr.Tab("数据表预览"):
                         table_dropdown = gr.Dropdown(
-                            label="Inspect Table",
+                            label="选择要预览的数据表",
                             choices=init_tables,
                             value=init_table_val,
                             interactive=True,
                         )
                         table_preview_df = gr.Dataframe(
                             value=init_preview_df,
-                            label="Sample Rows (Top 10)",
+                            label="表数据样例（前 10 行）",
                             interactive=False,
                             wrap=True,
                         )
-                    with gr.Tab("DDL & Foreign Keys"):
+                    with gr.Tab("表结构 DDL 与外键"):
                         schema_box = gr.Code(
-                            label="Extracted SQLite Schema + FK Map",
+                            label="自动提取的 SQLite DDL 与外键图谱",
                             language="sql",
                             value=init_info["schema"],
                             lines=15,
                         )
 
-                with gr.Accordion("Inference & Test-Time Scaling Settings", open=False):
+                with gr.Accordion("推理策略与服务设置（可展开切换投票模式）", open=False):
                     mode_radio = gr.Radio(
-                        label="Test-Time Strategy",
-                        choices=["Greedy (Pass@1)", "Best-of-4 Execution Voting"],
-                        value="Greedy (Pass@1)",
-                        info="Best-of-4 runs 4 candidates in SQLite and votes by canonical execution result.",
+                        label="推理期扩展策略（Test-Time Scaling）",
+                        choices=["单路贪心（快速 Pass@1）", "Best-of-4 执行结果多数投票"],
+                        value="单路贪心（快速 Pass@1）",
+                        info="Best-of-4 会生成 4 条候选 SQL 并在 SQLite 沙箱试跑，按执行结果一致性投票选优。",
                     )
                     repair_chk = gr.Checkbox(
-                        label="Enable 1-Turn SQLite Execution-Feedback Self-Repair",
+                        label="开启 1 轮 SQLite 报错自动修复（Self-Repair）",
                         value=True,
                     )
-                    api_base_in = gr.Textbox(label="OpenAI-Compatible API Base", value=api_base)
-                    model_in = gr.Textbox(label="Served Model Name", value=model_name)
+                    api_base_in = gr.Textbox(label="本地推理接口地址（Ollama / vLLM）", value=api_base)
+                    model_in = gr.Textbox(label="加载的模型名称", value=model_name)
 
-            # ── Right Workspace: Prompt -> SQL -> Live Execution Results ──────
+            # ── 右侧工作区：自然语言提问 → SQL → 实时查库结果 ─────────────────
             with gr.Column(scale=8, min_width=480):
                 question_in = gr.Textbox(
-                    label="Ask Your Database in Natural Language",
-                    placeholder="e.g., What is the total completed order amount for customers in Shanghai?",
+                    label="用自然语言向数据库提问（支持中文 / 英文）",
+                    placeholder="例如：上海客户已完成订单的总金额是多少？",
                     lines=2,
                 )
                 with gr.Row():
-                    run_btn = gr.Button("Generate & Execute SQL", variant="primary", scale=3)
-                    clear_btn = gr.Button("Clear", variant="secondary", scale=1)
+                    run_btn = gr.Button("生成并执行 SQL", variant="primary", scale=3)
+                    clear_btn = gr.Button("清空结果", variant="secondary", scale=1)
 
-                gr.Markdown("**Quick Examples (click to load):**")
+                gr.Markdown("**快捷示例问题（点击一键填入）：**")
                 with gr.Row():
                     ex_btn_1 = gr.Button(EXAMPLE_QUESTIONS[0], size="sm", elem_classes=["example-chip"])
                     ex_btn_2 = gr.Button(EXAMPLE_QUESTIONS[1], size="sm", elem_classes=["example-chip"])
@@ -436,38 +482,38 @@ def build_demo(default_db: Path | None, api_base: str, model_name: str, api_key:
                 kpi_html = gr.HTML(render_kpi_html())
 
                 with gr.Tabs():
-                    with gr.Tab("SQL & Query Results"):
-                        sql_out = gr.Code(label="Generated SQLite Query", language="sql", lines=4)
+                    with gr.Tab("SQL 与查询结果"):
+                        sql_out = gr.Code(label="模型生成的 SQLite 查询语句", language="sql", lines=4)
                         table_out = gr.Dataframe(
-                            label="Live SQLite Execution Output",
+                            label="SQLite 实时执行结果表",
                             interactive=False,
                             wrap=True,
                         )
                         with gr.Row():
-                            csv_download = gr.File(label="Download Results (CSV)", interactive=False, visible=False)
+                            csv_download = gr.File(label="导出查询结果（CSV）", interactive=False, visible=False)
 
-                    with gr.Tab("Test-Time Scaling & Diagnostics"):
+                    with gr.Tab("投票诊断与推理过程"):
                         think_out = gr.Textbox(
-                            label="Model Reasoning Trace (<think>)",
+                            label="模型思考轨迹（<think>）",
                             lines=4,
                             interactive=False,
                         )
                         diag_df = gr.Dataframe(
-                            label="Candidate Execution & Majority-Voting Breakdown",
+                            label="候选 SQL 沙箱试跑与多数投票明细",
                             interactive=False,
                             wrap=True,
                         )
                         error_md = gr.Markdown(value="")
 
-                    with gr.Tab("Query History"):
+                    with gr.Tab("查询历史记录"):
                         history_df = gr.Dataframe(
-                            label="Session Query Log",
-                            headers=["Time", "Mode", "Status", "Rows", "Latency", "Question", "SQL"],
+                            label="本次会话查询日志",
+                            headers=["时间", "策略", "状态", "行数", "耗时", "自然语言问题", "生成的 SQL"],
                             interactive=False,
                             wrap=True,
                         )
 
-        # ── Event Handlers ────────────────────────────────────────────────────
+        # ── 事件回调 ──────────────────────────────────────────────────────────
         def on_db_change(file_obj):
             info = inspect_database(file_obj)
             tables = info["tables"]
@@ -498,25 +544,25 @@ def build_demo(default_db: Path | None, api_base: str, model_name: str, api_key:
         def on_run(file_obj, question, mode, enable_repair, endpoint, mdl, history):
             if not file_obj:
                 return (
-                    render_kpi_html("No Database", "warn"),
+                    render_kpi_html("未选择数据库", "warn"),
                     "",
                     pd.DataFrame(),
                     gr.update(value=None, visible=False),
                     "",
                     pd.DataFrame(),
-                    "Please upload or select a `.sqlite` database first.",
+                    "请先在左侧选择或上传一个 `.sqlite` / `.db` 数据库文件。",
                     history,
                     pd.DataFrame(history),
                 )
             if not question or not question.strip():
                 return (
-                    render_kpi_html("Empty Prompt", "warn"),
+                    render_kpi_html("请输入问题", "warn"),
                     "",
                     pd.DataFrame(),
                     gr.update(value=None, visible=False),
                     "",
                     pd.DataFrame(),
-                    "Please enter a natural language question.",
+                    "请先输入一句自然语言查询问题，或点击上方快捷示例。",
                     history,
                     pd.DataFrame(history),
                 )
@@ -539,9 +585,10 @@ def build_demo(default_db: Path | None, api_base: str, model_name: str, api_key:
                 total_llm_ms += ms
                 return content
 
+            is_voting = mode.startswith("Best-of-4")
             try:
                 candidates = [_gen(messages, temp=0.0)]
-                if mode == "Best-of-4 Execution Voting":
+                if is_voting:
                     for _ in range(3):
                         candidates.append(_gen(messages, temp=0.7))
 
@@ -555,9 +602,9 @@ def build_demo(default_db: Path | None, api_base: str, model_name: str, api_key:
                     timeout_sec=5.0,
                 )
             except Exception as exc:  # noqa: BLE001
-                err_msg = f"**LLM API Error:** `{exc}`\n\nEnsure `ollama serve` (or vLLM) is running at `{endpoint}`."
+                err_msg = f"**推理接口连接失败：** `{exc}`\n\n请确认本地已启动 `ollama serve`（当前地址：`{endpoint}`）。"
                 return (
-                    render_kpi_html("API Error", "err"),
+                    render_kpi_html("接口连接失败", "err"),
                     "",
                     pd.DataFrame(),
                     gr.update(value=None, visible=False),
@@ -569,13 +616,13 @@ def build_demo(default_db: Path | None, api_base: str, model_name: str, api_key:
                 )
 
             final_resp = selection["best_response"]
-            think = extract_thinking(final_resp) or "(Direct SQL generation — no <think> block emitted)"
+            think = extract_thinking(final_resp) or "（模型直接生成结构化 SQL，未输出冗长思考段）"
             sql = selection["best_sql"]
             exec_res = execute_sql_readonly(db_path, sql, timeout_sec=5.0)
             diag_table = build_candidate_diagnostics(candidates, db_path, sql)
 
             ts = datetime.now().strftime("%H:%M:%S")
-            mode_short = "Best-of-4" if mode.startswith("Best-of-4") else "Greedy"
+            mode_short = "Best-of-4" if is_voting else "单路贪心"
 
             if exec_res.success:
                 df = pd.DataFrame(exec_res.rows, columns=exec_res.columns)
@@ -583,28 +630,28 @@ def build_demo(default_db: Path | None, api_base: str, model_name: str, api_key:
                 df.to_csv(csv_path, index=False)
 
                 if selection.get("repaired"):
-                    status_label = "Auto-Repaired"
-                elif mode_short == "Best-of-4":
-                    status_label = f"Consensus ({selection['vote_count']}/{selection['total_candidates']})"
+                    status_label = "报错自修复成功"
+                elif is_voting:
+                    status_label = f"投票一致 ({selection['vote_count']}/{selection['total_candidates']})"
                 else:
-                    status_label = "Success"
+                    status_label = "执行成功"
 
                 kpi = render_kpi_html(
                     status_text=status_label,
                     status_cls="ok",
-                    rows_text=f"{len(df)} rows × {len(df.columns)} cols",
-                    llm_ms_text=f"{total_llm_ms/1000:.2f} s",
+                    rows_text=f"{len(df)} 行 × {len(df.columns)} 列",
+                    llm_ms_text=f"{total_llm_ms/1000:.2f} 秒",
                     sql_ms_text=f"{exec_res.elapsed_ms:.2f} ms",
                 )
                 err_note = ""
                 new_entry = {
-                    "Time": ts,
-                    "Mode": mode_short,
-                    "Status": status_label,
-                    "Rows": len(df),
-                    "Latency": f"{total_llm_ms/1000:.2f}s",
-                    "Question": question.strip(),
-                    "SQL": sql,
+                    "时间": ts,
+                    "策略": mode_short,
+                    "状态": status_label,
+                    "行数": len(df),
+                    "耗时": f"{total_llm_ms/1000:.2f}s",
+                    "自然语言问题": question.strip(),
+                    "生成的 SQL": sql,
                 }
                 updated_history = [new_entry] + list(history)
                 return (
@@ -619,23 +666,23 @@ def build_demo(default_db: Path | None, api_base: str, model_name: str, api_key:
                     pd.DataFrame(updated_history),
                 )
 
-            status_label = f"Failed ({exec_res.error_category})"
+            status_label = f"执行失败（{exec_res.error_category}）"
             kpi = render_kpi_html(
                 status_text=status_label,
                 status_cls="err",
-                rows_text="0 rows",
-                llm_ms_text=f"{total_llm_ms/1000:.2f} s",
+                rows_text="0 行",
+                llm_ms_text=f"{total_llm_ms/1000:.2f} 秒",
                 sql_ms_text=f"{exec_res.elapsed_ms:.2f} ms",
             )
-            err_note = f"**SQLite Execution Error (`{exec_res.error_category}`):** `{exec_res.error}`"
+            err_note = f"**SQLite 沙箱报错（`{exec_res.error_category}`）：** `{exec_res.error}`"
             new_entry = {
-                "Time": ts,
-                "Mode": mode_short,
-                "Status": status_label,
-                "Rows": 0,
-                "Latency": f"{total_llm_ms/1000:.2f}s",
-                "Question": question.strip(),
-                "SQL": sql,
+                "时间": ts,
+                "策略": mode_short,
+                "状态": status_label,
+                "行数": 0,
+                "耗时": f"{total_llm_ms/1000:.2f}s",
+                "自然语言问题": question.strip(),
+                "生成的 SQL": sql,
             }
             updated_history = [new_entry] + list(history)
             return (
@@ -661,7 +708,6 @@ def build_demo(default_db: Path | None, api_base: str, model_name: str, api_key:
             outputs=[table_preview_df],
         )
 
-        # Quick example buttons populate question box immediately
         for btn, q_text in zip([ex_btn_1, ex_btn_2, ex_btn_3, ex_btn_4], EXAMPLE_QUESTIONS):
             btn.click(fn=lambda q=q_text: q, inputs=[], outputs=[question_in])
 
@@ -679,14 +725,14 @@ def build_demo(default_db: Path | None, api_base: str, model_name: str, api_key:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Launch Qwen3-4B Text-to-SQL Studio.")
-    parser.add_argument("--api-base", default="http://localhost:11434/v1", help="OpenAI-compatible API base URL.")
-    parser.add_argument("--model", default="qwen3-4b-sql", help="Served model name.")
-    parser.add_argument("--api-key", default="EMPTY", help="API key if required.")
-    parser.add_argument("--db-path", default="", help="Optional default SQLite database path.")
-    parser.add_argument("--create-sample-db", action="store_true", help="Create & load a sample SQLite DB.")
-    parser.add_argument("--share", action="store_true", help="Create a public Gradio link.")
-    parser.add_argument("--port", type=int, default=7860, help="Server port.")
+    parser = argparse.ArgumentParser(description="启动 Qwen3-4B 自然语言查库工作台")
+    parser.add_argument("--api-base", default="http://localhost:11434/v1", help="OpenAI 兼容推理接口地址")
+    parser.add_argument("--model", default="qwen3-4b-sql", help="模型名称")
+    parser.add_argument("--api-key", default="EMPTY", help="API Key（本地 Ollama 可留空）")
+    parser.add_argument("--db-path", default="", help="默认加载的 SQLite 数据库路径")
+    parser.add_argument("--create-sample-db", action="store_true", help="创建并载入内置电商示例库")
+    parser.add_argument("--share", action="store_true", help="生成临时公网演示链接")
+    parser.add_argument("--port", type=int, default=7860, help="服务端口")
     args = parser.parse_args()
 
     default_db: Path | None = Path(args.db_path) if args.db_path else None
@@ -695,9 +741,9 @@ def main() -> None:
 
     theme = gr.themes.Soft(
         primary_hue="indigo",
-        secondary_hue="slate",
+        secondary_hue="sky",
         neutral_hue="slate",
-        font=[gr.themes.GoogleFont("Inter"), "ui-sans-serif", "system-ui", "sans-serif"],
+        font=[gr.themes.GoogleFont("Inter"), "PingFang SC", "Microsoft YaHei", "ui-sans-serif", "sans-serif"],
         font_mono=[gr.themes.GoogleFont("JetBrains Mono"), "ui-monospace", "monospace"],
     )
     demo = build_demo(default_db=default_db, api_base=args.api_base, model_name=args.model, api_key=args.api_key)
@@ -707,6 +753,7 @@ def main() -> None:
         share=args.share,
         theme=theme,
         css=CUSTOM_CSS,
+        head=LIGHT_MODE_HEAD,
     )
 
 
