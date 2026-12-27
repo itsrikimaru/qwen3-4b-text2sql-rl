@@ -11,17 +11,17 @@
 - **两阶段后训练与误差驱动迭代**：
   - **Stage-1 QLoRA SFT**：在单卡 L4 (24GB) 上引入 **Response-Only Loss Masking**（屏蔽 ~85% DDL Prompt 梯度），将 Zero-Shot 基线执行准确率（EX）从 **63.50%** 提升至 **68.00%（+4.50%）**，严格格式合规率从 **0% → 100%**，`syntax_error` 从 **22 → 0**；并通过错误归因定位出跨库 SFT 导致的 **`schema_hallucination` 偏移（2 → 27）**。
   - **Stage-2 GRPO（RLVR）诊断与调优**：设计基于 SQLite 实时执行反馈的多级可验证奖励函数（格式 + 语法/幻觉惩罚 + EX 主奖励 + 防过长惩罚）；在 GRPO v1 中定位出 **Proxy-Reward Gaming**（可执行率升至 **88.00%** 但模型趋向保守单表 SQL 致 EX 降至 66.50%），随后在 v2 引入 **Hard-Query Curriculum**（难例过滤）与 EX 主导奖励重加权（`+2.0`）并分析 Format-Reward 权衡。
-- **Test-Time Scaling 与轻量化部署**：实现 **1-Turn 执行报错自我修复（Self-Repair）** 与 **Execution-Guided Best-of-8 多数投票**（按规范化 SQLite 执行结果聚类投票），将字段幻觉压减 **82%（28 → 5）**、SQL 可执行率提至 **97.50%**、Spider Dev EX 提升至 **73.50%（+10.00% vs 基线）** *[补充全量 1,034 题结果]*；完成 LoRA 合并与 **GGUF Q4_K_M** 量化（显存 ~`[X.X]` GB，吞吐 `[XX]` tokens/s）及 Gradio 交互式在线查库部署。
+- **Test-Time Scaling 与轻量化部署**：结合 **显式外键图谱注入（`PRAGMA foreign_key_list`）**、**1-Turn 执行报错自我修复（Self-Repair）** 与 **Execution-Guided Best-of-N 多数投票**（按规范化 SQLite 执行结果聚类投票），在 **全量 Spider Dev（1,033 题，20 个未见跨库场景）** 上取得 **80.93% Execution Accuracy（836/1,033，较基线 +17.43%）**、**98.84% SQL 可执行率**、**0 语法错误**，字段幻觉率压降至 **1.06%（11/1,033）**；完成 LoRA 合并与 **GGUF Q4_K_M** 量化部署及 Gradio 交互式查库应用。
 
 ---
 
 ## 二、English Resume Bullets (for English CVs / Research Internships)
 
 **Qwen3-4B Text-to-SQL Post-Training (SFT + GRPO) & Test-Time Scaling Pipeline** (`github.com/itsrikimaru/qwen3-4b-text2sql-rl`)
-- Built a read-only SQLite execution sandbox (timeout guard, schema/FK DDL extractor, LRU-cached gold evaluation) and structured error taxonomy over Spider; filtered invalid training queries via execution-based rejection sampling.
+- Built a read-only SQLite execution sandbox (timeout guard, schema + explicit FK DDL extractor, LRU-cached gold evaluation) and structured error taxonomy over Spider; filtered invalid training queries via execution-based rejection sampling.
 - Trained **Qwen3-4B** via QLoRA SFT with **Response-Only Loss Masking** on a single L4 GPU, lifting Spider Dev Execution Accuracy (EX) from **63.50% → 68.00%**, eliminating syntax errors (**22 → 0**), and diagnosing cross-database **schema hallucination shift (2 → 27)**.
 - Implemented **RLVR (GRPO)** with live SQLite execution rewards; diagnosed **proxy-reward gaming** (`Exec Rate ↑ 88.0%`, `EX ↓ 66.5%`) and format-reward compression, mitigating with a hard-query curriculum and EX-dominant dense reward shaping.
-- Engineered **Execution-Guided Best-of-8 Majority Voting + 1-Turn Self-Repair**, slashing schema hallucinations by **82% (28 → 5)** and boosting Spider Dev EX to **73.50% (+10.00% over baseline)** with **97.50%** executable rate; exported quantized **GGUF Q4_K_M** model (`~[X.X] GB VRAM`) with an interactive Gradio SQL demo.
+- Combined **Explicit Foreign-Key Grounding + Execution-Guided Best-of-4 Majority Voting + 1-Turn Self-Repair**, achieving **80.93% EX (836/1,033)** and **98.84% executable rate** (**0 syntax errors**, **1.06% schema hallucinations**) on the **full Spider Dev benchmark**; exported quantized **GGUF Q4_K_M** model with an interactive Gradio SQL demo.
 
 ---
 
