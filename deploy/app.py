@@ -101,7 +101,11 @@ def call_openai_compatible_api(
     with urllib.request.urlopen(req, timeout=60) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     elapsed_ms = (time.perf_counter() - t0) * 1000
-    content = data["choices"][0]["message"]["content"]
+    msg = data["choices"][0]["message"]
+    content = msg.get("content") or ""
+    reasoning = msg.get("reasoning") or msg.get("reasoning_content") or ""
+    if reasoning and "<think>" not in content.lower():
+        content = f"<think>\n{reasoning.strip()}\n</think>\n{content}"
     return content, elapsed_ms
 
 
