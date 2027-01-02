@@ -17,7 +17,7 @@ from typing import Any
 
 from src.data_prep import build_schema_cache, is_hard_sql
 from src.prompts import build_chat_messages, clean_sql, format_assistant_target
-from src.sql_executor import execute_sql_readonly
+from src.sql_executor import execute_sql_readonly, is_read_only_query
 
 
 def _first_nonempty(row: dict[str, Any], keys: tuple[str, ...]) -> str:
@@ -65,6 +65,61 @@ def format_synsql_record(
         "id": f"synsql_{idx}",
         "source": "synsql_2.5m",
         "db_id": db_id,
+        "is_hard": is_hard_sql(sql),
+        "cot_chars": len(cot),
+        "messages": messages,
+    }
+
+
+def format_gretel_cot_record(
+    raw_row: dict[str, Any],
+    idx: int = 0,
+    max_schema_chars: int = 3600,
+    min_cot_chars: int = 40,
+) -> dict[str, Any] | None:
+    """Convert a lightweight Parquet `gretelai/synthetic_text_to_sql` row into True-CoT SFT format.
+
+    Filters strictly to read-only analytical SELECT queries and builds a rich multi-step
+    `<think>` reasoning trace from domain context + complexity + SQL explanation.
+    """
+    question = _first_nonempty(raw_row, ("sql_prompt", "question"))
+    schema = _first_nonempty(raw_row, ("sql_context", "schema"))
+    sql = clean_sql(_first_nonempty(raw_row, ("sql", "query")))
+    explanation = _first_nonempty(raw_row, ("sql_explanation", "explanation"))
+    domain = _first_nonempty(raw_row, ("domain",))
+    complexity = _first_nonempty(raw_row, ("sql_complexity",))
+    task_type = _first_nonempty(raw_row, ("sql_task_type",))
+
+    if not question or not schema or not sql or len(explanation) < min_cot_chars:
+        return None
+    if len(schema) > max_schema_chars:
+        return None
+    # Strictly exclude DDL / INSERT / UPDATE / DELETE tasks
+    if task_type and "analytics" not in task_type.lower() and "reporting" not in task_type.lower():
+        if not sql.upper().startswith(("SELECT", "WITH")):
+            return None
+    if not is_read_only_query(sql):
+        return None
+
+    parts: list[str] = []
+    if domain:
+        parts.append(f"Domain: {domain}.")
+    if complexity:
+        parts.append(f"Query pattern: {complexity}.")
+    parts.append(f"Plan: {explanation}")
+    cot = " ".join(parts)
+
+    assistant_target = format_assistant_target(sql=sql, reasoning=cot)
+    messages = build_chat_messages(
+        question=question,
+        schema=schema,
+        db_id=domain.lower().replace(" ", "_") if domain else f"gretel_{idx}",
+        assistant_content=assistant_target,
+    )
+    return {
+        "id": f"gretel_{raw_row.get('id', idx)}",
+        "source": "gretel_synthetic_sql",
+        "db_id": domain or f"gretel_{idx}",
         "is_hard": is_hard_sql(sql),
         "cot_chars": len(cot),
         "messages": messages,

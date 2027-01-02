@@ -9,6 +9,7 @@ import tempfile
 import unittest
 
 from src.cot_and_bird import (
+    format_gretel_cot_record,
     format_synsql_record,
     prepare_bird_eval_records,
     summarize_by_difficulty,
@@ -318,6 +319,37 @@ class TestCorePipeline(unittest.TestCase):
         self.assertIn("External Knowledge / Business Rules", rec["messages"][1]["content"])
         self.assertIn("Step 1:", rec["messages"][2]["content"])
         self.assertIn("<sql>\nSELECT dept, AVG(salary)", rec["messages"][2]["content"])
+
+        # Gretel lightweight Parquet True-CoT formatter filters out write SQL and formats SELECT cleanly
+        gretel_ok = format_gretel_cot_record(
+            {
+                "id": 42,
+                "domain": "healthcare",
+                "sql_complexity": "aggregation",
+                "sql_task_type": "analytics and reporting",
+                "sql_context": "CREATE TABLE visits (id INT, dept TEXT, cost REAL);",
+                "sql_prompt": "Total visit cost per department",
+                "sql": "SELECT dept, SUM(cost) FROM visits GROUP BY dept;",
+                "sql_explanation": "Group the visits table by dept and sum the cost column for each department.",
+            }
+        )
+        self.assertIsNotNone(gretel_ok)
+        assert gretel_ok is not None
+        self.assertTrue(gretel_ok["is_hard"])
+        self.assertIn("Domain: healthcare", gretel_ok["messages"][2]["content"])
+
+        gretel_write = format_gretel_cot_record(
+            {
+                "id": 43,
+                "domain": "healthcare",
+                "sql_task_type": "data manipulation",
+                "sql_context": "CREATE TABLE visits (id INT);",
+                "sql_prompt": "Delete all visits",
+                "sql": "DELETE FROM visits;",
+                "sql_explanation": "This deletes all rows from the visits table permanently.",
+            }
+        )
+        self.assertIsNone(gretel_write)
 
         # BIRD Mini-Dev preparation + difficulty breakdown
         raw_bird = [
