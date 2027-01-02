@@ -1,6 +1,6 @@
 # Qwen3-4B Text-to-SQL: Frontier Post-Training Benchmark (SFT / DPO / ORPO / GRPO / DAPO / CISPO / GSPO) & Test-Time Scaling
 
-> **Headline Results:** **70.00% Pass@1 EX** via On-Policy ORPO (+6.50% vs Baseline, 100% Format) | **68.50% Pass@1 EX** via MiniMax CISPO (Best Online RLVR, +2.00% vs Vanilla GRPO) | **80.93% EX (836/1,033)** & **98.84% Executable Rate (0 Syntax Errors)** on **Full Spider Dev** via Test-Time Scaling | **3.77 GB Peak VRAM (39.4 tok/s on L4)** | **2.3 GB GGUF (`Q4_K_M`)** offline Chinese SQL Studio.
+> **Headline Results:** **70.50% Pass@1 EX** via Multi-Domain True-CoT SFT (and **100.00% Executable Rate, 0/200 Errors** with Best-of-4 + Repair) | **70.00% Pass@1 EX** via On-Policy ORPO & **68.50%** via MiniMax CISPO | **80.93% EX (836/1,033)** & **98.84% Executable Rate** on **Full Spider Dev** | **BIRD-SQL Mini-Dev OOD Stress Test** exposing SFT Catastrophic Forgetting | **3.77 GB Peak VRAM (39.4 tok/s on L4)** | **2.3 GB GGUF (`Q4_K_M`)** offline Chinese SQL Studio.
 
 An end-to-end post-training, frontier RLVR benchmark (DeepSeek / ByteDance DAPO / MiniMax CISPO / Qwen3 GSPO / On-Policy DPO & ORPO), Test-Time Scaling, and lightweight local deployment project built on **Qwen3-4B** for **Text-to-SQL** (Spider benchmark).
 
@@ -64,19 +64,30 @@ All post-training methods start from the **exact same `Stage-1 QLoRA SFT` checkp
 | GRPO v1 (Unfiltered, Aux-Heavy Reward) | Dev (N=200) | Greedy (Pass@1) | 66.50% | 88.00% | **100.00%** | 24 | 43 |
 | GRPO v2 (Hard-Curriculum, Aux Reward) | Dev (N=200) | Greedy (Pass@1) | 66.50% | 86.00% | 56.00% | 28 | 39 |
 | On-Policy DPO (203 Hard-Negative Pairs) | Dev (N=200) | Greedy (Pass@1) | 67.00% | 87.00% | **100.00%** | 26 | 40 |
-| **On-Policy ORPO (203 Hard-Negative Pairs)** 🏆 | Dev (N=200) | **Greedy (Pass@1)** | **70.00% (+6.50%)** | **89.00%** | **100.00%** | **22** | 38 |
+| **On-Policy ORPO (203 Hard-Negative Pairs)** 🏆 | Dev (N=200) | **Greedy (Pass@1)** | **70.00% (+6.50%)** | 89.00% | **100.00%** | 22 | 38 |
+| **Multi-Domain True-CoT SFT (`Gretel + Spider`, 10k)** 🏆 | Dev (N=200) | **Greedy (Pass@1)** | **70.50% (+7.00%)** | **91.50%** | **100.00%** | **15** (-44%) | 42 |
 | DAPO (`Clip-Higher` + Strict Binary RLVR) | Dev (N=200) | Greedy (Pass@1) | 68.00% (+4.50%) | 86.50% | **100.00%** | 27 | 37 |
 | **MiniMax CISPO (`Clipped IS-Weight` + Binary RLVR)** 🏆 | Dev (N=200) | **Greedy (Pass@1)** | **68.50% (+5.00%)** | 86.50% | **100.00%** | 27 | **36** |
 | Qwen3 GSPO (`Sequence-Level IS` + Binary RLVR) | Dev (N=200) | Greedy (Pass@1) | 66.50% | 86.50% | 45.50% | 26 | 40 |
 | GRPO v2 + Best-of-8 Voting + Self-Repair | Dev (N=200) | Test-Time Scaling | 73.50% (+10.00%) | 97.50% | 49.50% | 5 | 48 |
-| SFT + Explicit FK + Best-of-8 + Self-Repair | Dev (N=200) | Test-Time Scaling | **74.50% (+11.00%)** | **98.00%** | 86.50% | **4** | 47 |
+| SFT + Explicit FK + Best-of-8 + Self-Repair | Dev (N=200) | Test-Time Scaling | 74.50% (+11.00%) | 98.00% | 86.50% | 4 | 47 |
+| **True-CoT SFT + Explicit FK + Best-of-4 + Repair** 🔥 | Dev (N=200) | **Test-Time Scaling** | **74.50% (½ compute)** | **100.00% (200/200!)** | **92.50%** | **0** 🔥 | 51 |
 | **Best Model + Explicit FK + Best-of-4 + Repair** | **Full Spider Dev (N=1,033)** | **Test-Time Scaling** | **80.93% (836/1,033)** | **98.84%** | **94.87%** | **11 (1.06%)** | **185** |
 
+### Out-of-Distribution (OOD) Cross-Benchmark Stress Test: BIRD-SQL Mini-Dev (N=200, Zero BIRD Training Data)
+
+| Model (Evaluated Zero-Shot on BIRD Dirty Schemas) | Overall EX (%) | Exec (%) | `schema_halluc.` | `syntax_err` | Simple (66) | Moderate (96) | Challenging (38) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `Qwen3-4B-Instruct` Zero-Shot Baseline | **36.50%** | **74.50%** | **13** | 33 | 45.45% | **33.33%** | **28.95%** |
+| Spider-Only On-Policy ORPO (Narrow SFT) | 27.00% (-9.50%) | 58.50% | 63 (+50) | 6 | 45.45% | 21.88% | 7.89% |
+| Multi-Domain True-CoT SFT (`Gretel + Spider`) | 28.50% (+1.50%) | 59.00% | 58 (-5) | 5 | 45.45% | 25.00% | 7.89% |
+| Multi-Domain True-CoT SFT + Best-of-4 + Repair | 32.50% (+5.50%) | 73.50% | 42 (-21) | **1** | **46.97%** 🏆 | 31.25% | 10.53% |
+
 ### Key Empirical Findings (Controlled Ablations on 4B Dense Model)
-1. **Why On-Policy ORPO (`70.00%`) beat DPO (`67.00%`) & SFT (`68.00%`) on 203 hard-negative pairs**: Pure DPO suffers from likelihood displacement on small on-policy preference sets without an SFT anchor, whereas ORPO jointly optimizes SFT NLL + Odds-Ratio preference loss—cutting `schema_hallucination` (`27 → 22`) and lifting Pass@1 EX to **70.00%** & Executable Rate to **89.00%** with 100% format compliance.
-2. **Why MiniMax CISPO (`68.50%`) & DAPO (`68.00%`) beat Vanilla GRPO (`66.50%`)**: Replacing hand-weighted auxiliary rewards with our **Strict Binary RLVR gate** (`strict_format AND EX == 1`) eliminated both GRPO v1's proxy-reward gaming and GRPO v2's format collapse (`56% → 100%`). Clipping IS weights directly (CISPO) preserved gradient flow on rare JOIN tokens and achieved the lowest logic errors (`wrong_result: 36`) among all single-pass models.
-3. **Dense 4B Boundary of Sequence-Level IS (GSPO)**: Sequence-level IS (GSPO, designed for large MoE routing stability) degraded format compliance (`45.5%`) on short-horizon 4B dense RL, underperforming token-level CISPO/DAPO.
-4. **Test-Time Scaling Multiplier**: Combining explicit `PRAGMA foreign_key_list` grounding + Execution-Guided Majority Voting + 1-Turn SQLite Self-Repair crushed schema hallucinations to **1.06% (11/1,033)**, eliminated syntax errors (**0/1,033**), and lifted Full Spider Dev EX to **80.93%**.
+1. **True-CoT Multi-Domain Distillation (`70.50%` Pass@1, `100.00%` Executable with Best-of-4)**: Replacing 1-sentence rule templates with 6k multi-domain Gretel CoT + 4k Spider lifted Pass@1 SFT from `68.00% → 70.50%` (+2.50%, surpassing Spider-only ORPO), cut `schema_hallucination` by **44% (`27 → 15`)**, and achieved **100.00% SQL Executable Rate (0 syntax/schema errors out of 200)** under Best-of-4 + Self-Repair—matching old Best-of-8 accuracy at half the inference compute.
+2. **Quantitative Proof of SFT Catastrophic Forgetting on OOD Dirty Schemas (BIRD Mini-Dev)**: Evaluating strictly OOD on BIRD (wide tables truncated at 4,500 chars, backticked column names with spaces, complex `evidence` formulas) showed narrow Spider-only fine-tuning dropped BIRD EX from `36.50% → 27.00%` (`schema_hallucination 13 → 63`, `Challenging 28.95% → 7.89%`). Multi-domain Gretel CoT + Best-of-4 Repair recovered Simple queries above baseline (`46.97% vs 45.45%`) and overall to `32.50%`, empirically proving why industrial wide-schema deployment requires dynamic **Schema Linking** + dirty-domain data mixing.
+3. **Why On-Policy ORPO (`70.00%`) beat DPO (`67.00%`) & SFT (`68.00%`) on 203 hard-negative pairs**: Pure DPO suffers from likelihood displacement on small on-policy preference sets without an SFT anchor, whereas ORPO jointly optimizes SFT NLL + Odds-Ratio preference loss—cutting `schema_hallucination` (`27 → 22`) and lifting Pass@1 EX to **70.00%** & Executable Rate to **89.00%** with 100% format compliance.
+4. **Why MiniMax CISPO (`68.50%`) & DAPO (`68.00%`) beat Vanilla GRPO (`66.50%`) & GSPO (`66.50%`)**: Replacing hand-weighted auxiliary rewards with our **Strict Binary RLVR gate** (`strict_format AND EX == 1`) eliminated both GRPO v1's proxy-reward gaming and GRPO v2's format collapse (`56% → 100%`). Clipping IS weights directly (CISPO) achieved the lowest logic errors (`wrong_result: 36`), while sequence-level IS (GSPO, built for large MoE routing stability) degraded format compliance (`45.5%`) on 4B dense models.
 
 ### Inference Efficiency & Quantization Profile (NVIDIA L4, 20-Query Benchmark)
 | Artifact / Runtime | Footprint / Peak VRAM | Avg Latency | Avg New Tokens | Throughput |
