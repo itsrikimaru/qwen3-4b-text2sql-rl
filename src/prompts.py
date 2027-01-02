@@ -31,12 +31,23 @@ _STRICT_FORMAT_RE = re.compile(
 )
 
 
-def build_user_prompt(question: str, schema: str, db_id: str | None = None) -> str:
-    """Construct the standardized user prompt with database schema and question."""
+def build_user_prompt(
+    question: str,
+    schema: str,
+    db_id: str | None = None,
+    evidence: str | None = None,
+) -> str:
+    """Construct the standardized user prompt with database schema, optional domain evidence, and question."""
     header = f"### Database: {db_id}\n" if db_id else ""
+    evidence_block = (
+        f"### External Knowledge / Business Rules:\n{evidence.strip()}\n\n"
+        if evidence and evidence.strip()
+        else ""
+    )
     return (
         f"{header}"
         f"### Schema (SQLite DDL):\n{schema.strip()}\n\n"
+        f"{evidence_block}"
         f"### Question:\n{question.strip()}\n\n"
         "Provide your reasoning in <think>...</think> and the final SQLite query in <sql>...</sql>."
     )
@@ -48,11 +59,15 @@ def build_chat_messages(
     db_id: str | None = None,
     assistant_content: str | None = None,
     system_prompt: str = SYSTEM_PROMPT,
+    evidence: str | None = None,
 ) -> list[dict[str, str]]:
     """Build OpenAI/TRL-compatible chat messages."""
     messages: list[dict[str, str]] = [
         {"role": "system", "content": system_prompt},
-        {"role": "user", "content": build_user_prompt(question, schema, db_id=db_id)},
+        {
+            "role": "user",
+            "content": build_user_prompt(question, schema, db_id=db_id, evidence=evidence),
+        },
     ]
     if assistant_content is not None:
         messages.append({"role": "assistant", "content": assistant_content})

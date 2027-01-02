@@ -8,6 +8,11 @@ import sqlite3
 import tempfile
 import unittest
 
+from src.cot_and_bird import (
+    format_synsql_record,
+    prepare_bird_eval_records,
+    summarize_by_difficulty,
+)
 from src.data_prep import is_hard_sql, prepare_records
 from src.evaluate import evaluate_predictions, format_markdown_report
 from src.inference_scaling import (
@@ -294,10 +299,62 @@ class TestCorePipeline(unittest.TestCase):
         self.assertEqual(stats["pairs_mined"], 1)
         self.assertEqual(pairs[0]["chosen_source"], "gold_fallback")
 
+    def test_synsql_true_cot_and_bird_eval(self) -> None:
+        raw_syn = {
+            "db_id": "hr_db",
+            "schema": "CREATE TABLE employees (id INT, dept TEXT, salary REAL);",
+            "question": "Find average salary per department where average exceeds 10000.",
+            "external_knowledge": "salary is measured in USD per month",
+            "cot": (
+                "Step 1: Inspect table `employees` with columns `dept` and `salary`. "
+                "Step 2: Group by `dept`, compute AVG(salary), and filter groups using HAVING AVG(salary) > 10000."
+            ),
+            "sql": "```sql\nSELECT dept, AVG(salary) FROM employees GROUP BY dept HAVING AVG(salary) > 10000;\n```",
+        }
+        rec = format_synsql_record(raw_syn, idx=7)
+        self.assertIsNotNone(rec)
+        assert rec is not None
+        self.assertTrue(rec["is_hard"])
+        self.assertIn("External Knowledge / Business Rules", rec["messages"][1]["content"])
+        self.assertIn("Step 1:", rec["messages"][2]["content"])
+        self.assertIn("<sql>\nSELECT dept, AVG(salary)", rec["messages"][2]["content"])
+
+        # BIRD Mini-Dev preparation + difficulty breakdown
+        raw_bird = [
+            {
+                "question_id": 10,
+                "db_id": "school",
+                "question": "How many CS students?",
+                "evidence": "CS stands for Computer Science",
+                "SQL": "SELECT COUNT(*) FROM students WHERE major = 'CS'",
+                "difficulty": "simple",
+            },
+            {
+                "question_id": 11,
+                "db_id": "school",
+                "question": "Average GPA per major",
+                "evidence": "",
+                "SQL": "SELECT major, AVG(gpa) FROM students GROUP BY major",
+                "difficulty": "challenging",
+            },
+        ]
+        bird_recs, bird_stats = prepare_bird_eval_records(raw_bird, db_dir=self.db_dir, verify_gold_execution=True)
+        self.assertEqual(bird_stats["kept"], 2)
+        self.assertIn("CS stands for Computer Science", bird_recs[0]["prompt"][1]["content"])
+
+        diff_map = {r["id"]: r["difficulty"] for r in bird_recs}
+        details = [
+            {"id": 10, "execution_match": True, "pred_executable": True},
+            {"id": 11, "execution_match": False, "pred_executable": True},
+        ]
+        by_diff = summarize_by_difficulty(details, diff_map)
+        self.assertEqual(by_diff["simple"]["ex_pct"], 100.0)
+        self.assertEqual(by_diff["challenging"]["ex_pct"], 0.0)
+
     def test_notebooks_are_valid_json(self) -> None:
         nb_dir = PROJECT_ROOT / "notebooks"
         nb_files = sorted(nb_dir.glob("*.ipynb"))
-        self.assertEqual(len(nb_files), 6)
+        self.assertEqual(len(nb_files), 7)
         for nb_path in nb_files:
             data = json.loads(nb_path.read_text(encoding="utf-8"))
             self.assertEqual(data["nbformat"], 4)

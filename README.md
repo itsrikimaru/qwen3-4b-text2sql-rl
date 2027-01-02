@@ -28,17 +28,17 @@ flowchart LR
 │   ├── rewards.py               # GRPO v2 EX-dominant (+2.0) & DeepSeek/Arctic strict binary RLVR rewards
 │   ├── preference_data.py       # On-Policy SQLite-verified hard-negative preference miner (DPO / ORPO)
 │   ├── inference_scaling.py     # Test-Time Scaling: Best-of-N execution voting & 1-turn self-repair
+│   ├── cot_and_bird.py          # True-CoT streaming (`SynSQL-2.5M`) & BIRD-SQL Mini-Dev evaluator
 │   ├── data_prep.py             # Spider DDL extraction + Rejection Sampling + Hard-Query Curriculum
-│   └── evaluate.py              # Spider Dev Execution Accuracy (EX) & Error Taxonomy report
+│   └── evaluate.py              # Spider / BIRD Execution Accuracy (EX) & Error Taxonomy report
 ├── notebooks/
 │   ├── 01_baseline_eval.ipynb                 # Week 1: Download Spider DBs + Zero-shot Baseline Eval
 │   ├── 02_sft_qlora.ipynb                     # Week 2: Stage-1 QLoRA SFT on Colab Pro L4
 │   ├── 03_grpo_rlvr.ipynb                     # Week 3a: Stage-2 GRPO v1 (Proxy-Reward Gaming baseline)
 │   ├── 04_grpo_v2_and_test_time_scaling.ipynb # Week 3b: GRPO v2 + Self-Repair + Best-of-8 Voting
 │   ├── 05_final_ablation_and_export.ipynb     # Week 4: FK Dev Ablation + Full Dev (1033) + GGUF & Profiler
-│   └── 06_frontier_rl_benchmark.ipynb         # Frontier Suite: On-Policy DPO, ORPO, DAPO, MiniMax CISPO, Qwen3 GSPO
-├── docs/
-│   └── INTERVIEW_AND_RESUME_GUIDE.md          # Tailored STAR resume bullets & LLM interview Q&A
+│   ├── 06_frontier_rl_benchmark.ipynb         # Frontier Suite: On-Policy DPO, ORPO, DAPO, MiniMax CISPO, Qwen3 GSPO
+│   └── 07_true_cot_and_bird_benchmark.ipynb   # Upgrade 2.0: SynSQL-2.5M True-CoT SFT + BIRD Mini-Dev Dual Benchmark
 ├── deploy/
 │   └── app.py                   # Gradio interactive SQLite query demo
 ├── tests/
