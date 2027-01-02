@@ -6,22 +6,23 @@
 
 ## 一、简历项目描述（中文 STAR 版，直接可复制）
 
-**基于 Qwen3-4B 的 Text-to-SQL 后训练（SFT + GRPO）与 Test-Time Scaling 系统**（个人独立项目｜GitHub: `github.com/itsrikimaru/qwen3-4b-text2sql-rl`）
-- **背景与评测基建**：面向端侧低成本结构化查询场景，基于 Spider 基准构建只读 SQLite 沙箱评测与错误归因（Error Taxonomy）管线，提取 DDL + 显式外键图谱（`PRAGMA foreign_key_list`）+ 样例行构建 Prompt，并通过执行验证（Rejection Sampling）清洗训练数据。
-- **两阶段后训练与误差驱动迭代**：
-  - **Stage-1 QLoRA SFT**：在单卡 L4 (24GB) 上引入 **Response-Only Loss Masking**（屏蔽 ~85% DDL Prompt 梯度），将 Zero-Shot 基线执行准确率（EX）从 **63.50%** 提升至 **68.00%（+4.50%）**，严格格式合规率从 **0% → 100%**，`syntax_error` 从 **22 → 0**；并通过错误归因定位出跨库 SFT 导致的 **`schema_hallucination` 偏移（2 → 27）**。
-  - **Stage-2 GRPO（RLVR）诊断与消融**：设计基于 SQLite 实时执行反馈的多级可验证奖励函数；在 GRPO v1 中定位出 **Proxy-Reward Gaming**（可执行率升至 **88.00%** 但模型趋向保守单表 SQL 致 EX 降至 66.50%），随后在 v2 引入 **Hard-Query Curriculum** 与 EX 主导奖励重加权（`+2.0`），并在同款外键 Dev 集上完成 **SFT vs GRPO v2** 公平 Best-of-8 消融（**74.50% vs 73.50%**，且 SFT 保持更高格式合规率 **86.50% vs 49.50%**），据此选定最优权重落地。
-- **Test-Time Scaling 与端侧量化部署**：结合 **显式外键图谱注入**、**1-Turn 执行报错自我修复（Self-Repair）** 与 **Execution-Guided Best-of-N 多数投票**（按规范化 SQLite 执行结果聚类投票），在 **全量 Spider Dev（1,033 题，20 个未见跨库场景）** 上取得 **80.93% Execution Accuracy（836/1,033，较基线 +17.43%）**、**98.84% SQL 可执行率**、**0 语法错误**，字段幻觉率压降至 **1.06%（11/1,033）**；完成 LoRA 合并与 **GGUF Q4_K_M（2.3 GB）** 量化部署（L4 4-bit 峰值显存 **3.77 GB**、单次平均延迟 **1.57 s**、吞吐 **39.4 tokens/s**）及 Gradio 交互式查库应用。
+**基于 Qwen3-4B 的 Text-to-SQL 前沿后训练横评（SFT/DPO/ORPO/GRPO/DAPO/CISPO/GSPO）与端侧部署**（个人独立项目｜GitHub: `github.com/itsrikimaru/qwen3-4b-text2sql-rl`）
+- **评测沙箱与数据基建**：基于 Spider 基准构建只读 SQLite 沙箱（静态写拦截 + 内核 `mode=ro` + 超时中断 + Gold LRU 缓存）与错误归因管线，自动提取 DDL + 显式外键图谱（`PRAGMA foreign_key_list`）+ 样例行，并以执行验证（Rejection Sampling）清洗数据。
+- **SFT 与前沿后训练/RLVR 全家桶系统性横评**：
+  - **Stage-1 QLoRA SFT**：引入 **Response-Only Loss Masking**（屏蔽 ~85% DDL 梯度），将 Zero-Shot 基线 EX 从 **63.50%** 提至 **68.00%**，语法错 **22 → 0**，严格格式率 **0% → 100%**；通过错误归因定位跨库 `schema_hallucination` 偏移（2 → 27）。
+  - **同策略难负例挖掘 + DPO / ORPO 对齐**：基于 SFT 沙箱采样挖掘 203 对优先包含字段幻觉的同策略偏好对；**On-Policy ORPO** 将单路 Pass@1 EX 提升至 **70.00%（+2.0% 超越 SFT，+6.5% 超越基线）**、可执行率升至 **89.00%**、字段幻觉降至 **22**（优于纯 DPO 的 67.00%，验证小样本场景下 ORPO 的 SFT NLL 锚定优势）。
+  - **前沿在线 RLVR 对比（GRPO vs DAPO vs MiniMax CISPO vs Qwen3 GSPO）**：在 GRPO v1/v2 中定位 **Proxy-Reward Gaming** 与格式坍缩后，重构为 **Strict Binary RLVR** 门控奖励 + `lm_head` FP32 护栏；实测 **MiniMax CISPO（68.50% EX，逻辑错降至全场最低 36）** 与 **DAPO Clip-Higher（68.00% EX）** 均保持 **100% 格式合规** 并较原生 GRPO（66.50%）提升 **+1.5%~+2.0%**，同时验证了序列级 GSPO（66.50%）在 4B Dense 小模型上的适用边界。
+- **Test-Time Scaling 与离线端侧部署**：结合 **显式外键图谱 + Execution-Guided Best-of-N 多数投票 + 1-Turn 报错自修复**，在 **全量 Spider Dev（1,033 题，20 个未见库）** 上取得 **80.93% EX（836/1,033，+17.43% vs 基线）**、**98.84% 可执行率**、**0 语法错**、字段幻觉压降至 **1.06%（11/1,033）**；L4 4-bit 实测峰值显存 **3.77 GB / 39.4 tok/s**，并导出 **2.3 GB GGUF (`Q4_K_M`)** 配合 Ollama 与全中文 Gradio 工作台完成离线部署。
 
 ---
 
 ## 二、English Resume Bullets (for English CVs / Research Internships)
 
-**Qwen3-4B Text-to-SQL Post-Training (SFT + GRPO) & Test-Time Scaling Pipeline** (`github.com/itsrikimaru/qwen3-4b-text2sql-rl`)
-- Built a read-only SQLite execution sandbox (timeout guard, schema + explicit FK DDL extractor, LRU-cached gold evaluation) and structured error taxonomy over Spider; filtered invalid training queries via execution-based rejection sampling.
-- Trained **Qwen3-4B** via QLoRA SFT with **Response-Only Loss Masking** on a single L4 GPU, lifting Spider Dev Execution Accuracy (EX) from **63.50% → 68.00%**, eliminating syntax errors (**22 → 0**), and diagnosing cross-database **schema hallucination shift (2 → 27)**.
-- Implemented **RLVR (GRPO)** with live SQLite execution rewards; diagnosed **proxy-reward gaming** (`Exec Rate ↑ 88.0%`, `EX ↓ 66.5%`) and format-reward compression, mitigating with a hard-query curriculum and running a controlled SFT vs. GRPO v2 Best-of-8 ablation (**74.50% vs. 73.50%**, format **86.5% vs. 49.5%**).
-- Combined **Explicit Foreign-Key Grounding + Execution-Guided Best-of-4 Majority Voting + 1-Turn Self-Repair**, achieving **80.93% EX (836/1,033)** and **98.84% executable rate** (**0 syntax errors**, **1.06% schema hallucinations**) on the **full Spider Dev benchmark**; profiled at **3.77 GB peak VRAM / 39.4 tok/s (L4)** and exported a **2.3 GB GGUF (`Q4_K_M`)** model with an interactive Gradio SQL demo.
+**Qwen3-4B Text-to-SQL: Frontier Post-Training Benchmark (SFT/ORPO/DPO/DAPO/CISPO/GSPO) & Test-Time Scaling** (`github.com/itsrikimaru/qwen3-4b-text2sql-rl`)
+- Engineered a read-only SQLite execution sandbox (DDL + `PRAGMA foreign_key_list` extractor, timeout guard, LRU-cached gold evaluation) and error taxonomy over Spider; trained **Qwen3-4B** via QLoRA SFT with **Response-Only Loss Masking**, lifting EX from **63.50% → 68.00%**, eliminating syntax errors (**22 → 0**), and diagnosing cross-DB **schema hallucination shift (2 → 27)**.
+- Mined 203 on-policy SQLite-verified hard-negative preference pairs; **On-Policy ORPO** reached **70.00% Pass@1 EX** (**+2.0% over SFT, +6.5% over baseline**, **89.0% executable**, 100% format), outperforming pure DPO (**67.00%**) by preventing small-sample likelihood displacement.
+- Benchmarked 2025–2026 online RLVR algorithms under a **Strict Binary RLVR** gate + FP32 `lm_head`: **MiniMax CISPO (68.50% EX, lowest `wrong_result=36`)** and **DAPO Clip-Higher (68.00%)** fixed vanilla GRPO's proxy-reward gaming & format collapse (**66.50% / 56% → 100% format**) and outperformed sequence-level **GSPO (66.50%)** on 4B dense models.
+- Combined **Explicit FK Grounding + Execution-Guided Best-of-4 Majority Voting + 1-Turn Self-Repair**, achieving **80.93% EX (836/1,033)**, **98.84% executable rate**, **0 syntax errors**, and **1.06% schema hallucinations** on **Full Spider Dev**; profiled at **3.77 GB VRAM / 39.4 tok/s (L4)** and deployed a **2.3 GB GGUF (`Q4_K_M`)** offline SQL Studio via Ollama + Gradio.
 
 ---
 
@@ -50,4 +51,15 @@
   4. **Gold SQL LRU 缓存**：GRPO 每道题采样 `G` 个候选都要和同一条 Gold SQL 比对，通过 `@lru_cache(maxsize=4096)` 缓存 Gold 查询结果，减少 `G-1` 倍重复 IO，平均单次查询仅 **4ms**。
 
 ### Q6：如何评估 4B 模型量化部署后的取舍？
-- **答法**：在项目里我们对比了 4-bit（bitsandbytes）训练/推理与合并权重后的 **GGUF `Q4_K_M`** 部署：4B 模型量化到 `Q4_K_M` 后显存/内存仅约 **2.6GB**，普通 MacBook 或端侧设备通过 Ollama 就能本地离线跑，在 Spider Dev 上基本无精度损失，而推理成本相比调用闭源大模型 API 降低了 10 倍以上，且数据不出本地、满足企业级数据库隐私合规要求。
+- **答法**：在项目里我们对比了 4-bit（bitsandbytes）训练/推理与合并权重后的 **GGUF `Q4_K_M`** 部署：4B 模型量化到 `Q4_K_M` 后显存/内存仅约 **2.3 GB 磁盘 / ~2.8 GB 内存**（L4 4-bit 实测峰值显存 **3.77 GB**、吞吐 **39.4 tokens/s**），普通 MacBook 或端侧设备通过 Ollama 就能本地离线跑，而推理成本相比调用闭源大模型 API 降低了 10 倍以上，且数据不出本地、满足企业级数据库隐私合规要求。
+
+### Q7：为什么同样用 203 对同策略难负例，ORPO（70.00%）明显赢过了 DPO（67.00%）和 SFT（68.00%）？
+- **答法**：这是非常经典的小样本偏好对齐现象。纯 DPO 损失函数只最大化 `chosen` 与 `rejected` 之间的相对 log-ratio 差值，在只有 203 对小样本且没有 SFT 锚定时，容易发生 **Likelihood Displacement（正负样本绝对概率同步下跌）**，导致模型在未见库上反而略微退化（68.0% → 67.0%）。而 **ORPO** 将 **SFT 负对数似然（NLL）损失与 Odds-Ratio 偏好惩罚项联合优化（$\mathcal{L}_{\text{ORPO}} = \mathcal{L}_{\text{SFT}} + \lambda \mathcal{L}_{\text{OR}}$）**，既稳住了正确 SQL 轨迹的似然，又定向压低了字段幻觉负例的胜率——不仅无需 Reference Model 省显存，还一举把单路 Pass@1 EX 推上全场最高 **70.00%**、可执行率升至 **89.00%**、字段幻觉从 `27` 压到 `22`，同时保持 **100% 格式合规**。
+
+### Q8：你横向复现了 GRPO、DAPO（Clip-Higher）、MiniMax CISPO 和 Qwen3 GSPO，在 4B 模型上实测差异是什么？
+- **答法**：我们控制变量，全部从同一个 Stage-1 SFT 起点出发、统一换成防作弊的 **Strict Binary RLVR 奖励（格式严格 + EX 全对才给 1.0）** + MiniMax-M1 的 `lm_head` FP32 护栏，结果非常清晰：
+  1. **奖励设计先治本**：换成极简二元门控后，DAPO 和 CISPO 的格式合规率全部恢复 **100%**（彻底修好了 GRPO v2 格式坍缩到 56% 的问题）；
+  2. **MiniMax CISPO（68.50% EX，逻辑错 `wrong_result=36` 全场最低）**表现最好，较原生 GRPO（66.50%）高出 **+2.0%**。因为 CISPO 只裁剪重要性采样权重（IS-weight）而不是把整项策略梯度硬截断，保留了低概率正确 JOIN Token 的梯度流，小步数收敛效率最高；
+  3. **DAPO Clip-Higher（68.00% EX）** 通过放宽上界截断（`epsilon_high=0.28`）消除了原生 GRPO 掉点，比原生 GRPO 稳健 +1.5%；
+  4. **Qwen3 GSPO（66.50% EX，格式 45.5%）** 在 4B Dense 小模型短步数 RL 上出现格式退化——这印证了 GSPO 主要是为 **超大 MoE 架构（解决专家路由抖动导致的 Token 级方差爆炸）** 设计的，在小参数 Dense 模型上不如 Token 级权重裁剪（CISPO / DAPO）稳定。
+
