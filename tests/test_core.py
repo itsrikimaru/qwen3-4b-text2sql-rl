@@ -14,6 +14,7 @@ from src.inference_scaling import (
     apply_execution_self_repair,
     select_best_candidate_by_execution,
 )
+from src.preference_data import build_preference_dataset, mine_preference_pair
 from src.prompts import build_chat_messages, build_repair_messages, check_format, extract_sql, extract_thinking
 from src.rewards import (
     compute_detailed_rewards,
@@ -21,6 +22,7 @@ from src.rewards import (
     length_and_repetition_penalty_func,
     sql_execution_reward_func,
     sql_syntax_reward_func,
+    strict_binary_rlvr_reward_func,
 )
 from src.sql_executor import (
     check_sql_equivalence,
@@ -236,10 +238,66 @@ class TestCorePipeline(unittest.TestCase):
         md = format_markdown_report(summary, model_label="Test Model")
         self.assertIn("50.00%", md)
 
+    def test_strict_binary_rlvr_and_preference_mining(self) -> None:
+        gold = "SELECT COUNT(*) FROM students WHERE major = 'CS'"
+        strict_good = "<think>Filter CS major.</think>\n<sql>SELECT COUNT(*) FROM students WHERE major = 'CS'</sql>"
+        no_think_good = "<sql>SELECT COUNT(*) FROM students WHERE major = 'CS'</sql>"
+        wrong_logic = "<think>All rows.</think>\n<sql>SELECT COUNT(*) FROM students</sql>"
+        halluc = "<think>Bad col.</think>\n<sql>SELECT COUNT(bad_col) FROM students</sql>"
+
+        scores = strict_binary_rlvr_reward_func(
+            [strict_good, no_think_good, wrong_logic, halluc],
+            db_path=[str(self.db_path)] * 4,
+            gold_sql=[gold] * 4,
+        )
+        # Only strict_good gets +1.0; skipping <think> or wrong SQL gets 0.0
+        self.assertEqual(scores, [1.0, 0.0, 0.0, 0.0])
+
+        # Hard-negative mining prioritizes schema_hallucination over wrong_result
+        prompt = build_chat_messages("How many CS students?", "CREATE TABLE students (id INT, major TEXT);")
+        pair = mine_preference_pair(
+            prompt_messages=prompt,
+            candidates=[strict_good, wrong_logic, halluc],
+            db_path=self.db_path,
+            gold_sql=gold,
+        )
+        self.assertIsNotNone(pair)
+        assert pair is not None
+        self.assertEqual(pair["chosen_source"], "on_policy")
+        self.assertEqual(pair["rejected_category"], "schema_hallucination")
+        self.assertEqual(pair["chosen"], strict_good)
+        self.assertEqual(pair["rejected"], halluc)
+
+        # Gold fallback works when all rollouts fail
+        pairs, stats = build_preference_dataset(
+            [
+                {
+                    "id": 1,
+                    "db_id": "school",
+                    "db_path": str(self.db_path),
+                    "gold_sql": gold,
+                    "prompt": prompt,
+                    "candidates": [wrong_logic],
+                    "fallback_chosen": strict_good,
+                },
+                {
+                    "id": 2,
+                    "db_id": "school",
+                    "db_path": str(self.db_path),
+                    "gold_sql": gold,
+                    "prompt": prompt,
+                    "candidates": [strict_good],  # All pass -> skipped (no negative)
+                },
+            ],
+            allow_gold_fallback=True,
+        )
+        self.assertEqual(stats["pairs_mined"], 1)
+        self.assertEqual(pairs[0]["chosen_source"], "gold_fallback")
+
     def test_notebooks_are_valid_json(self) -> None:
         nb_dir = PROJECT_ROOT / "notebooks"
         nb_files = sorted(nb_dir.glob("*.ipynb"))
-        self.assertEqual(len(nb_files), 5)
+        self.assertEqual(len(nb_files), 6)
         for nb_path in nb_files:
             data = json.loads(nb_path.read_text(encoding="utf-8"))
             self.assertEqual(data["nbformat"], 4)

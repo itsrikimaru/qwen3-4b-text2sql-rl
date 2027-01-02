@@ -162,6 +162,36 @@ def length_and_repetition_penalty_func(
     return penalties
 
 
+def strict_binary_rlvr_reward_func(
+    completions: list[Any],
+    db_path: list[str],
+    gold_sql: list[str],
+    timeout_sec: float = 5.0,
+    **kwargs: Any,
+) -> list[float]:
+    """Minimal anti-hacking RLVR reward (DeepSeek-R1 / Arctic-Text2SQL-R1 recipe).
+
+    Awards +1.0 ONLY when BOTH:
+      1. Output strictly follows `<think>...</think><sql>...</sql>` (prevents GRPO v2
+         format collapse where `<think>` was skipped for easy EX).
+      2. SQLite execution output exactly matches gold SQL (prevents GRPO v1
+         proxy-reward gaming where safe-but-wrong SQL collected syntax rewards).
+    """
+    rewards: list[float] = []
+    for completion, path, gold in zip(completions, db_path, gold_sql):
+        text = _completion_to_text(completion)
+        if not check_format(text)["strict"]:
+            rewards.append(0.0)
+            continue
+        pred_sql = extract_sql(text)
+        if not pred_sql:
+            rewards.append(0.0)
+            continue
+        verdict = check_sql_equivalence(path, pred_sql, gold, timeout_sec=timeout_sec)
+        rewards.append(1.0 if verdict["execution_match"] else 0.0)
+    return rewards
+
+
 def compute_detailed_rewards(
     completion: Any,
     db_path: str,
